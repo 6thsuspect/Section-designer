@@ -289,11 +289,11 @@ export default function Home() {
   }, [store.properties, store.project, store.calcTrace, store.stressResult]);
 
   const handleExportDXF = useCallback(() => {
-    if (!store.properties) {
-      alert('No section properties to export. Add components first.');
+    if (!store.project.components.length && !store.project.drawingEntities?.length) {
+      alert('No geometry to export. Draw a CAD object or add a section component first.');
       return;
     }
-    downloadDXF(store.project, store.properties);
+    downloadDXF(store.project, store.properties ?? computeSectionProperties([]).props);
   }, [store.properties, store.project]);
 
   const handleExportExcel = useCallback(() => {
@@ -531,7 +531,8 @@ export default function Home() {
         onFitView={fitView}
         onOpenSettings={() => setShowSettings(true)}
         onOpenAbout={() => setShowAbout(true)}
-        hasSection={hasSection || !!store.project.drawingEntities?.length}
+        hasSection={hasSection}
+        hasGeometry={hasSection || !!store.project.drawingEntities?.length}
         theme={settings.theme}
         onToggleTheme={toggleTheme}
       />

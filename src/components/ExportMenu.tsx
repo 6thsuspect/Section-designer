@@ -11,6 +11,7 @@ interface Props {
   onExportCSV: () => void;
   onImportFile: () => void;
   disabled?: boolean;
+  hasGeometry?: boolean;
 }
 
 export default function ExportMenu({ 
@@ -22,7 +23,8 @@ export default function ExportMenu({
   onExportExcel, 
   onExportCSV,
   onImportFile,
-  disabled 
+  disabled,
+  hasGeometry = !disabled
 }: Props) {
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -38,8 +40,8 @@ export default function ExportMenu({
   }, []);
 
   const handleAction = (action: () => void) => {
-    action();
     setIsOpen(false);
+    action();
   };
 
   return (
@@ -62,7 +64,8 @@ export default function ExportMenu({
       <button 
         className="btn btn-primary text-xs"
         onClick={() => setIsOpen(!isOpen)}
-        disabled={disabled}
+        aria-expanded={isOpen}
+        aria-controls="section-export-menu"
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
@@ -77,18 +80,23 @@ export default function ExportMenu({
 
       {isOpen && (
         <div 
+          id="section-export-menu"
           className="absolute right-0 mt-1 w-52 rounded-lg shadow-lg py-1 z-50"
           style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border)' }}
         >
           <div className="px-3 py-1.5 text-[10px] font-semibold uppercase" style={{ color: 'var(--text-muted)' }}>
             Export Section
           </div>
+          {disabled && <p className="px-3 py-2 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+            JSON is always available. DXF supports CAD drawings. Add a positive-area section for reports and MIDAS export.
+          </p>}
           
           <button
-            className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 hover:bg-opacity-10 transition-colors"
+            className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 hover:bg-opacity-10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             style={{ color: 'var(--text-primary)' }}
             onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-tertiary)')}
             onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+            disabled={disabled}
             onClick={() => handleAction(onExportPDF)}
           >
             <svg className="shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -102,10 +110,11 @@ export default function ExportMenu({
           </button>
 
           <button
-            className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 hover:bg-opacity-10 transition-colors"
+            className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 hover:bg-opacity-10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             style={{ color: 'var(--text-primary)' }}
             onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-tertiary)')}
             onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+            disabled={disabled}
             onClick={() => handleAction(onExportDetailedPDF)}
           >
             <svg className="shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -119,7 +128,7 @@ export default function ExportMenu({
           </button>
 
           <button
-            className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 hover:bg-opacity-10 transition-colors"
+            className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 hover:bg-opacity-10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             style={{ color: 'var(--text-primary)' }}
             onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-tertiary)')}
             onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
@@ -137,10 +146,11 @@ export default function ExportMenu({
           </button>
 
           <button
-            className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 hover:bg-opacity-10 transition-colors"
+            className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 hover:bg-opacity-10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             style={{ color: 'var(--text-primary)' }}
             onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-tertiary)')}
             onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+            disabled={!hasGeometry}
             onClick={() => handleAction(onExportDXF)}
           >
             <svg className="shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -154,10 +164,11 @@ export default function ExportMenu({
           </button>
 
           <button
-            className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 hover:bg-opacity-10 transition-colors"
+            className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 hover:bg-opacity-10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             style={{ color: 'var(--text-primary)' }}
             onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-tertiary)')}
             onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+            disabled={disabled}
             onClick={() => handleAction(onExportExcel)}
           >
             <svg className="shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -173,10 +184,11 @@ export default function ExportMenu({
           </button>
 
           <button
-            className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 hover:bg-opacity-10 transition-colors"
+            className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 hover:bg-opacity-10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             style={{ color: 'var(--text-primary)' }}
             onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-tertiary)')}
             onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+            disabled={disabled}
             onClick={() => handleAction(onExportMCT)}
           >
             <svg className="shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -192,10 +204,11 @@ export default function ExportMenu({
           <div className="my-1 border-t" style={{ borderColor: 'var(--border)' }} />
 
           <button
-            className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 hover:bg-opacity-10 transition-colors"
+            className="w-full px-3 py-2 text-left text-xs flex items-center gap-2 hover:bg-opacity-10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             style={{ color: 'var(--text-primary)' }}
             onMouseEnter={e => (e.currentTarget.style.background = 'var(--bg-tertiary)')}
             onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+            disabled={disabled}
             onClick={() => handleAction(onExportCSV)}
           >
             <svg className="shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">

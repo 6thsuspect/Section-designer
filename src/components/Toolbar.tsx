@@ -28,6 +28,7 @@ interface ToolbarProps {
   onOpenSettings: () => void;
   onOpenAbout: () => void;
   hasSection: boolean;
+  hasGeometry: boolean;
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
 }
@@ -35,12 +36,12 @@ interface ToolbarProps {
 export default function Toolbar({ 
   store, onSave, onLoad, cadEnabled = false, onToggleCad,
   onExportJSON, onExportCSV, onExportPDF, onExportDetailedPDF, onExportDXF, onExportMCT, onExportExcel, onImportFile,
-  showGrid, onToggleGrid, osnap, onToggleOsnap, osnapLabels, onToggleOsnapLabels, onFitView, onOpenSettings, onOpenAbout, hasSection,
+  showGrid, onToggleGrid, osnap, onToggleOsnap, osnapLabels, onToggleOsnapLabels, onFitView, onOpenSettings, onOpenAbout, hasSection, hasGeometry,
   theme, onToggleTheme 
 }: ToolbarProps) {
   const [logoOk, setLogoOk] = useState(true);
   return (
-    <div className="h-11 flex items-center px-3 gap-1 border-b" style={{ background: 'var(--bg-secondary)', borderColor: 'var(--border)' }}>
+    <div className="relative z-40 shrink-0 h-11 flex items-center px-3 gap-1 border-b" style={{ background: 'var(--bg-secondary)', borderColor: 'var(--border)' }}>
       {/* Brand */}
       <div className="flex items-center gap-2 mr-4">
         <div className="w-7 h-7 rounded flex items-center justify-center font-extrabold text-sm overflow-hidden" style={{ background: 'var(--accent)' }}>
@@ -151,6 +152,7 @@ export default function Toolbar({
         onExportCSV={onExportCSV}
         onImportFile={onImportFile}
         disabled={!hasSection}
+        hasGeometry={hasGeometry}
       />
 
       <div className="w-px h-6 mx-1" style={{ background: 'var(--border)' }} />

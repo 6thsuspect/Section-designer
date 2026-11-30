@@ -37,6 +37,37 @@ async function main() {
       button.click();
     });
   };
+  // Export must open even without engineering area: JSON remains usable.
+  const downloads: { name: string; blob: Blob }[] = [];
+  const downloadBlobs = new Map<string, Blob>();
+  const originalCreateURL = URL.createObjectURL;
+  const originalRevokeURL = URL.revokeObjectURL;
+  const originalAnchorClick = dom.window.HTMLAnchorElement.prototype.click;
+  URL.createObjectURL = (blob) => {
+    const url = `blob:test-${downloadBlobs.size}`;
+    downloadBlobs.set(url, blob as Blob);
+    return url;
+  };
+  URL.revokeObjectURL = () => {};
+  dom.window.HTMLAnchorElement.prototype.click = function () {
+    downloads.push({ name: this.download, blob: downloadBlobs.get(this.href)! });
+  };
+  const exportButton = () =>
+    document.querySelector<HTMLButtonElement>('[aria-controls="section-export-menu"]')!;
+  const exportOption = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('#section-export-menu button')].find(
+      (b) => b.querySelector('.font-medium')?.textContent === label,
+    )!;
+  assert.equal(exportButton().disabled, false);
+  await click(exportButton());
+  assert.equal(exportButton().getAttribute('aria-expanded'), 'true');
+  assert.equal(exportOption('Export PDF').disabled, true);
+  assert.equal(exportOption('Export DXF').disabled, true);
+  assert.equal(exportOption('Export JSON').disabled, false);
+  await click(exportOption('Export JSON'));
+  assert.equal(document.getElementById('section-export-menu'), null);
+  assert.ok(downloads.at(-1)!.name.endsWith('.section.json'));
+  assert.ok(JSON.parse(await downloads.at(-1)!.blob.text()).project);
   const toggle = () => buttons().find((b) => b.textContent?.includes('AutoCAD Mode'))!;
   assert.ok(toggle());
   assert.equal(toggle().getAttribute('aria-pressed'), 'false');
@@ -127,12 +158,37 @@ async function main() {
   await searchToolbox('zz-no-such-command');
   assert.ok(toolbox().textContent?.includes('No matching commands'));
   await searchToolbox('');
+  await click(tool('LINE'));
+  await submit('0,0');
+  await submit('10,0');
+  await submit('');
+  await click(exportButton());
+  assert.equal(exportOption('Export PDF').disabled, true);
+  assert.equal(exportOption('Export DXF').disabled, false);
+  await click(exportOption('Export DXF'));
+  assert.ok(downloads.at(-1)!.name.endsWith('.dxf'));
+  assert.ok((await downloads.at(-1)!.blob.text()).includes('DRAFT'));
+  await click(tool('UNDO'));
   await click(tool('RECTANGLE'));
   assert.ok(document.body.textContent?.includes('Specify first corner:'));
   await submit('0,0');
   assert.ok(document.body.textContent?.includes('Specify opposite corner:'));
   await submit('100,50');
   assert.ok(document.body.textContent?.includes('RECTANGLE completed.'));
+  await click(exportButton());
+  for (const label of [
+    'Export PDF',
+    'Detailed PDF Report',
+    'Export Excel (.xlsx)',
+    'Midas MCT (.mct)',
+    'Export CSV',
+    'Export DXF',
+  ])
+    assert.equal(exportOption(label).disabled, false, label);
+  await click(exportOption('Export CSV'));
+  assert.ok(downloads.at(-1)!.name.endsWith('.csv'));
+  assert.ok((await downloads.at(-1)!.blob.text()).includes('5000'));
+
   await submit('SELECT');
   await submit('ALL');
   await submit('LIST');
@@ -1153,6 +1209,9 @@ async function main() {
     '250',
     'independent boundary edits update fill and area after Uncombine',
   );
+  URL.createObjectURL = originalCreateURL;
+  URL.revokeObjectURL = originalRevokeURL;
+  dom.window.HTMLAnchorElement.prototype.click = originalAnchorClick;
   await act(async () => root.unmount());
   console.log(
     'CAD UI checks passed: full app mode isolation, prompts, native drawing, draft paths, invalid input recovery, modifications, undo/redo, cancellation, extents, collapse and floating.',
