@@ -1,5 +1,5 @@
 /**
- * Small, geometry-only helpers for drawing analysis axes in a finite viewport.
+ * Geometry-only helpers for drawing finite analysis axes around a section.
  * These functions do not modify section properties or engineering calculations.
  */
 
@@ -15,6 +15,46 @@ export interface AxisBounds {
 export interface AxisSegment {
   start: Point;
   end: Point;
+}
+
+/**
+ * Make a finite axis through `point`, covering the section's full projection
+ * on the axis direction, plus the requested extension at both ends.
+ */
+export function extendAxisThroughPoints(
+  point: Point,
+  direction: Point,
+  sectionPoints: Point[],
+  extension: number,
+): AxisSegment | null {
+  if (!Number.isFinite(point.x) || !Number.isFinite(point.y)
+    || !Number.isFinite(direction.x) || !Number.isFinite(direction.y)
+    || !Number.isFinite(extension) || extension < 0 || sectionPoints.length === 0) return null;
+
+  const directionLength = Math.hypot(direction.x, direction.y);
+  if (directionLength === 0) return null;
+  const unit = { x: direction.x / directionLength, y: direction.y / directionLength };
+
+  let minProjection = Infinity;
+  let maxProjection = -Infinity;
+  for (const sectionPoint of sectionPoints) {
+    if (!Number.isFinite(sectionPoint.x) || !Number.isFinite(sectionPoint.y)) continue;
+    const projection = (sectionPoint.x - point.x) * unit.x + (sectionPoint.y - point.y) * unit.y;
+    minProjection = Math.min(minProjection, projection);
+    maxProjection = Math.max(maxProjection, projection);
+  }
+  if (!Number.isFinite(minProjection) || !Number.isFinite(maxProjection)) return null;
+
+  return {
+    start: {
+      x: point.x + unit.x * (minProjection - extension),
+      y: point.y + unit.y * (minProjection - extension),
+    },
+    end: {
+      x: point.x + unit.x * (maxProjection + extension),
+      y: point.y + unit.y * (maxProjection + extension),
+    },
+  };
 }
 
 /** Clip an infinite line, represented by a point and direction, to a rectangle. */
@@ -61,58 +101,35 @@ export function clipInfiniteLine(point: Point, direction: Point, bounds: AxisBou
 }
 
 /**
- * Find where a linear zero-field (for example, stress = 0) crosses the viewport.
- * Since the field is linear, edge interpolation gives the exact line endpoints.
+ * Find the zero-stress axis for a linear field and extend it over the section
+ * projection, with a finite margin at both ends.
+ * The field receives coordinates relative to `origin` (typically the centroid).
  */
-export function clipZeroFieldLine(
+export function zeroFieldAxisThroughPoints(
   field: (x: number, y: number) => number,
-  bounds: AxisBounds,
+  origin: Point,
+  sectionPoints: Point[],
+  extension: number,
 ): AxisSegment | null {
-  if (!isValidBounds(bounds)) return null;
+  if (!Number.isFinite(origin.x) || !Number.isFinite(origin.y)) return null;
+  const valueAtOrigin = field(0, 0);
+  const gradientX = field(1, 0) - valueAtOrigin;
+  const gradientY = field(0, 1) - valueAtOrigin;
+  if (!Number.isFinite(valueAtOrigin) || !Number.isFinite(gradientX) || !Number.isFinite(gradientY)) return null;
 
-  const corners: Point[] = [
-    { x: bounds.xMin, y: bounds.yMin },
-    { x: bounds.xMax, y: bounds.yMin },
-    { x: bounds.xMax, y: bounds.yMax },
-    { x: bounds.xMin, y: bounds.yMax },
-  ];
-  const values = corners.map(point => field(point.x, point.y));
-  if (values.some(value => !Number.isFinite(value))) return null;
+  // Normalize first so both very small and very large stress values remain safe.
+  const gradientScale = Math.max(Math.abs(gradientX), Math.abs(gradientY));
+  if (gradientScale === 0) return null; // uniform stress has no neutral axis
+  const normalX = gradientX / gradientScale;
+  const normalY = gradientY / gradientScale;
+  const constant = valueAtOrigin / gradientScale;
+  const normalLengthSquared = normalX * normalX + normalY * normalY;
+  const relativeX = -constant * normalX / normalLengthSquared;
+  const relativeY = -constant * normalY / normalLengthSquared;
+  const point = { x: origin.x + relativeX, y: origin.y + relativeY };
+  const direction = { x: -normalY, y: normalX };
 
-  const magnitude = Math.max(...values.map(Math.abs));
-  if (magnitude === 0) return null;
-  const stressTolerance = magnitude * 1e-10;
-  const coordinateScale = Math.max(
-    1,
-    Math.abs(bounds.xMin), Math.abs(bounds.xMax),
-    Math.abs(bounds.yMin), Math.abs(bounds.yMax),
-    bounds.xMax - bounds.xMin, bounds.yMax - bounds.yMin,
-  );
-  const pointTolerance = coordinateScale * 1e-10;
-  const intersections: Point[] = [];
-  const addUnique = (point: Point) => {
-    if (!intersections.some(existing => Math.hypot(existing.x - point.x, existing.y - point.y) <= pointTolerance)) {
-      intersections.push(point);
-    }
-  };
-
-  for (let i = 0; i < corners.length; i += 1) {
-    const next = (i + 1) % corners.length;
-    const a = corners[i];
-    const b = corners[next];
-    const valueA = values[i];
-    const valueB = values[next];
-
-    if (Math.abs(valueA) <= stressTolerance) addUnique(a);
-    if (Math.abs(valueB) <= stressTolerance) addUnique(b);
-    if ((valueA < -stressTolerance && valueB > stressTolerance)
-      || (valueA > stressTolerance && valueB < -stressTolerance)) {
-      const t = valueA / (valueA - valueB);
-      addUnique({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-    }
-  }
-
-  return farthestPair(intersections, pointTolerance);
+  return extendAxisThroughPoints(point, direction, sectionPoints, extension);
 }
 
 function farthestPair(points: Point[], minimumDistance: number): AxisSegment | null {

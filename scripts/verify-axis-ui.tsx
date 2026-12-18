@@ -38,6 +38,9 @@ async function main() {
   assert.ok(axesToggle, 'toolbar should expose the all-axes toggle');
   assert.equal(axesToggle.getAttribute('aria-pressed'), 'true');
   assert.ok(svg.querySelector('[data-testid="canvas-origin-axes"]'));
+  const emptyXAxis = svg.querySelector<SVGLineElement>('[data-testid="canvas-origin-axis-x"]')!;
+  assert.equal(Number(emptyXAxis.getAttribute('x1')), -1000, 'empty-canvas X axis has a finite default extent');
+  assert.equal(Number(emptyXAxis.getAttribute('x2')), 1000, 'empty-canvas X axis has a finite default extent');
 
   await act(async () => axesToggle.click());
   assert.equal(axesToggle.getAttribute('aria-pressed'), 'false');
@@ -53,7 +56,16 @@ async function main() {
   assert.ok(svg.querySelector('[data-testid="canvas-analysis-axes"]'));
   assert.equal(svg.querySelectorAll('[data-axis-kind="centroidal"]').length, 2);
   assert.equal(svg.querySelectorAll('[data-axis-kind="plastic"]').length, 2);
-  assert.equal(svg.querySelectorAll('[data-axis-kind="elastic"]').length, 2);
+  assert.equal(svg.querySelectorAll('[data-axis-kind="elastic-reference"]').length, 2);
+  for (const label of ['x', 'y', 'u', 'v']) {
+    assert.ok(svg.querySelector(`[data-testid="axis-label-${label}"]`), `${label.toUpperCase()} label should be visible`);
+  }
+  const xAxis = svg.querySelector<SVGLineElement>('[data-testid="axis-centroidal-x"]')!;
+  assert.equal(Number(xAxis.getAttribute('x1')), -1100, 'X axis begins 1000 px before the section extreme');
+  assert.equal(Number(xAxis.getAttribute('x2')), 1100, 'X axis ends 1000 px beyond the section extreme');
+  const originXAxis = svg.querySelector<SVGLineElement>('[data-testid="canvas-origin-axis-x"]')!;
+  assert.equal(Number(originXAxis.getAttribute('x1')), -1100, 'origin X axis is finite too');
+  assert.equal(Number(originXAxis.getAttribute('x2')), 1100, 'origin X axis ends at its finite section-relative limit');
   const legend = document.querySelector<HTMLElement>('[data-testid="axis-legend"]')!;
   assert.ok(legend.textContent?.includes('Centroidal axes'));
   assert.ok(legend.textContent?.includes('Plastic neutral axis'));
@@ -62,6 +74,8 @@ async function main() {
   await act(async () => axesToggle.click());
   assert.equal(svg.querySelector('[data-testid="canvas-origin-axes"]'), null);
   assert.equal(svg.querySelector('[data-testid="canvas-analysis-axes"]'), null);
+  assert.equal(svg.querySelector('[data-testid="axis-label-x"]'), null);
+  assert.equal(svg.querySelector('[data-testid="axis-label-u"]'), null);
   assert.equal(document.querySelector('[data-testid="axis-legend"]'), null);
 
   await act(async () => root.unmount());
