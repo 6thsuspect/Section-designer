@@ -61,11 +61,11 @@ async function main() {
     assert.ok(svg.querySelector(`[data-testid="axis-label-${label}"]`), `${label.toUpperCase()} label should be visible`);
   }
   const xAxis = svg.querySelector<SVGLineElement>('[data-testid="axis-centroidal-x"]')!;
-  assert.equal(Number(xAxis.getAttribute('x1')), -1100, 'X axis begins 1000 px before the section extreme');
-  assert.equal(Number(xAxis.getAttribute('x2')), 1100, 'X axis ends 1000 px beyond the section extreme');
+  assert.equal(Number(xAxis.getAttribute('x1')), -108, 'X axis stops just beyond the section boundary');
+  assert.equal(Number(xAxis.getAttribute('x2')), 108, 'X axis stops just beyond the section boundary');
   const originXAxis = svg.querySelector<SVGLineElement>('[data-testid="canvas-origin-axis-x"]')!;
-  assert.equal(Number(originXAxis.getAttribute('x1')), -1100, 'origin X axis is finite too');
-  assert.equal(Number(originXAxis.getAttribute('x2')), 1100, 'origin X axis ends at its finite section-relative limit');
+  assert.equal(Number(originXAxis.getAttribute('x1')), -108, 'origin X axis stays close to the section edge');
+  assert.equal(Number(originXAxis.getAttribute('x2')), 108, 'origin X axis stays close to the section edge');
   const legend = document.querySelector<HTMLElement>('[data-testid="axis-legend"]')!;
   assert.ok(legend.textContent?.includes('Centroidal axes'));
   assert.ok(legend.textContent?.includes('Plastic neutral axis'));

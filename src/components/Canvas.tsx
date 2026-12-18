@@ -54,7 +54,10 @@ interface Props {
 }
 
 const GRID_SIZES = [10, 25, 50, 100, 250, 500, 1000];
-const AXIS_EXTENSION_PX = 1000;
+// A small screen-space margin keeps endpoints just clear of the section edge.
+const AXIS_EDGE_MARGIN_PX = 8;
+// Preserve usable global coordinate axes when there is no section to bound them.
+const EMPTY_ORIGIN_AXIS_EXTENT_PX = 1000;
 
 type OverlayAxisLine = { id: string; segment: AxisSegment };
 type AxisLabel = { id: 'x' | 'y' | 'u' | 'v'; position: Point };
@@ -505,9 +508,9 @@ export default function Canvas({ store, showGrid, showAxes, osnap, osnapLabels =
       .flatMap(component => computeComponentProps(component).outline);
     if (sectionPoints.length === 0) return null;
 
-    // Keep analysis axes finite: extend them 1000 screen pixels beyond the
-    // section's extreme projected points at both ends.
-    const extension = AXIS_EXTENSION_PX * pxNow;
+    // Keep analysis axes close to the section: add only a small screen-space
+    // margin beyond each extreme projected point.
+    const extension = AXIS_EDGE_MARGIN_PX * pxNow;
     const originX = extendAxisThroughPoints({ x: 0, y: 0 }, { x: 1, y: 0 }, sectionPoints, extension);
     const originY = extendAxisThroughPoints({ x: 0, y: 0 }, { x: 0, y: 1 }, sectionPoints, extension);
     const makeAxis = (id: string, point: Point, direction: Point): OverlayAxisLine | null => {
@@ -707,14 +710,14 @@ export default function Canvas({ store, showGrid, showAxes, osnap, osnapLabels =
           <g data-testid="canvas-origin-axes" pointerEvents="none">
             <line
               data-testid="canvas-origin-axis-x"
-              x1={axisOverlay?.originX?.start.x ?? -AXIS_EXTENSION_PX * pxNow} y1={0}
-              x2={axisOverlay?.originX?.end.x ?? AXIS_EXTENSION_PX * pxNow} y2={0}
+              x1={axisOverlay?.originX?.start.x ?? -EMPTY_ORIGIN_AXIS_EXTENT_PX * pxNow} y1={0}
+              x2={axisOverlay?.originX?.end.x ?? EMPTY_ORIGIN_AXIS_EXTENT_PX * pxNow} y2={0}
               stroke={palette.axisX} strokeWidth={viewBox.w * 0.001}
             />
             <line
               data-testid="canvas-origin-axis-y"
-              x1={0} y1={axisOverlay?.originY ? -axisOverlay.originY.start.y : AXIS_EXTENSION_PX * pxNow}
-              x2={0} y2={axisOverlay?.originY ? -axisOverlay.originY.end.y : -AXIS_EXTENSION_PX * pxNow}
+              x1={0} y1={axisOverlay?.originY ? -axisOverlay.originY.start.y : EMPTY_ORIGIN_AXIS_EXTENT_PX * pxNow}
+              x2={0} y2={axisOverlay?.originY ? -axisOverlay.originY.end.y : -EMPTY_ORIGIN_AXIS_EXTENT_PX * pxNow}
               stroke={palette.axisY} strokeWidth={viewBox.w * 0.001}
             />
           </g>
