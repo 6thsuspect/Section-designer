@@ -19,6 +19,8 @@ interface ToolbarProps {
   onImportFile: () => void;
   showGrid: boolean;
   onToggleGrid: () => void;
+  showAxes: boolean;
+  onToggleAxes: () => void;
   osnap: boolean;
   onToggleOsnap: () => void;
   /** OSNAP Dimensions / Labels (independent of OSNAP). */
@@ -36,7 +38,7 @@ interface ToolbarProps {
 export default function Toolbar({ 
   store, onSave, onLoad, cadEnabled = false, onToggleCad,
   onExportJSON, onExportCSV, onExportPDF, onExportDetailedPDF, onExportDXF, onExportMCT, onExportExcel, onImportFile,
-  showGrid, onToggleGrid, osnap, onToggleOsnap, osnapLabels, onToggleOsnapLabels, onFitView, onOpenSettings, onOpenAbout, hasSection, hasGeometry,
+  showGrid, onToggleGrid, showAxes, onToggleAxes, osnap, onToggleOsnap, osnapLabels, onToggleOsnapLabels, onFitView, onOpenSettings, onOpenAbout, hasSection, hasGeometry,
   theme, onToggleTheme 
 }: ToolbarProps) {
   const [logoOk, setLogoOk] = useState(true);
@@ -95,6 +97,20 @@ export default function Toolbar({
       <button className="btn btn-ghost text-xs" onClick={onToggleGrid} title="Toggle Grid (G)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
         {showGrid ? 'Grid ✓' : 'Grid'}
+      </button>
+      <button
+        className={`btn text-xs ${showAxes ? 'btn-primary' : 'btn-ghost'}`}
+        onClick={onToggleAxes}
+        title={showAxes
+          ? 'Canvas axes ON — click to hide the origin, centroidal, plastic neutral and elastic neutral axes'
+          : 'Canvas axes OFF — click to show the origin, centroidal, plastic neutral and elastic neutral axes'}
+        aria-pressed={showAxes}
+        aria-label="Toggle all canvas axes"
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M3 12h18M12 3v18"/><circle cx="12" cy="12" r="4"/>
+        </svg>
+        Axes {showAxes ? '✓' : 'Off'}
       </button>
       <button
         className={`btn text-xs ${osnap ? 'btn-primary' : 'btn-ghost'}`}
