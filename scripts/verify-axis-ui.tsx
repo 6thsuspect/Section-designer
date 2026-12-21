@@ -57,20 +57,10 @@ async function main() {
   assert.equal(svg.querySelectorAll('[data-axis-kind="centroidal"]').length, 2);
   assert.equal(svg.querySelectorAll('[data-axis-kind="plastic"]').length, 2);
   assert.equal(svg.querySelectorAll('[data-axis-kind="elastic-reference"]').length, 2);
-  const plasticXPoint = svg.querySelector<SVGGElement>('[data-testid="axis-point-plastic-x"]')!;
-  const plasticYPoint = svg.querySelector<SVGGElement>('[data-testid="axis-point-plastic-y"]')!;
-  const elasticPoint = svg.querySelector<SVGGElement>('[data-testid="axis-point-elastic-reference"]')!;
-  assert.ok(plasticXPoint, 'horizontal plastic neutral axis should have a point marker');
-  assert.ok(plasticYPoint, 'vertical plastic neutral axis should have a point marker');
-  assert.ok(elasticPoint, 'elastic reference axes should have a point marker');
-  assert.equal(svg.querySelectorAll('[data-axis-point-kind="plastic"]').length, 2);
-  assert.equal(svg.querySelectorAll('[data-axis-point-kind="elastic"]').length, 1);
+  assert.ok(svg.querySelector('[data-testid="centroid-marker"]'), 'the original centroid marker remains visible');
+  assert.equal(svg.querySelectorAll('[data-testid^="axis-point-"]').length, 0,
+    'plastic and elastic neutral axes are hovered as lines, not given separate point markers');
   const plasticXAxis = svg.querySelector<SVGLineElement>('[data-testid="axis-plastic-x"]')!;
-  const plasticYAxis = svg.querySelector<SVGLineElement>('[data-testid="axis-plastic-y"]')!;
-  assert.equal(Number(plasticXPoint.getAttribute('data-point-y')), Number(plasticXAxis.getAttribute('y1')),
-    'plastic X marker lies on its neutral axis');
-  assert.equal(Number(plasticYPoint.getAttribute('data-point-x')), Number(plasticYAxis.getAttribute('x1')),
-    'plastic Y marker lies on its neutral axis');
   for (const label of ['x', 'y', 'u', 'v']) {
     assert.ok(svg.querySelector(`[data-testid="axis-label-${label}"]`), `${label.toUpperCase()} label should be visible`);
   }
@@ -85,68 +75,80 @@ async function main() {
   assert.ok(legend.textContent?.includes('Plastic neutral axis'));
   assert.ok(legend.textContent?.includes('Elastic neutral axis'));
 
-  const markerX = Number(plasticXPoint.getAttribute('data-point-x'));
-  const markerY = Number(plasticXPoint.getAttribute('data-point-y'));
-  // The mocked SVG has a zero-sized client rect, so screen coordinates map
-  // directly to its local coordinates in this DOM regression.
-  await act(async () => {
-    svg.dispatchEvent(new dom.window.MouseEvent('pointermove', {
-      bubbles: true,
-      clientX: markerX,
-      clientY: -markerY,
-    }));
+  const dispatchHover = async (x: number, y: number) => {
+    // The mocked SVG has a zero-sized client rect, so world coordinates map
+    // directly to screen coordinates in this DOM regression.
+    await act(async () => {
+      svg.dispatchEvent(new dom.window.MouseEvent('pointermove', {
+        bubbles: true,
+        clientX: x,
+        clientY: -y,
+      }));
+    });
+  };
+  const centroidCircle = svg.querySelector<SVGCircleElement>('[data-testid="centroid-marker"] circle')!;
+  await dispatchHover(Number(centroidCircle.getAttribute('cx')), Number(centroidCircle.getAttribute('cy')));
+  assert.ok(svg.querySelector('[data-testid="cg-dimensions"]'), 'the centroid point keeps its original hover dimensions');
+  assert.equal(svg.querySelector('[data-testid="axis-line-hover"]'), null, 'centroid hover takes priority at the axes intersection');
+
+  const linePoint = (line: SVGLineElement, t: number) => ({
+    x: Number(line.getAttribute('x1')) + (Number(line.getAttribute('x2')) - Number(line.getAttribute('x1'))) * t,
+    y: Number(line.getAttribute('y1')) + (Number(line.getAttribute('y2')) - Number(line.getAttribute('y1'))) * t,
   });
-  const pointHover = svg.querySelector<SVGGElement>('[data-testid="reference-point-hover"]');
-  assert.ok(pointHover, 'hovering a neutral-axis point should show reference-point dimensions');
-  assert.match(pointHover.getAttribute('data-point-labels') ?? '', /Plastic neutral axis X/);
-  assert.match(pointHover.getAttribute('data-point-labels') ?? '', /Plastic neutral axis Y/);
-  assert.match(pointHover.getAttribute('data-point-labels') ?? '', /Elastic neutral axis reference/);
-  assert.equal(pointHover.querySelectorAll('[data-point-hover-label]').length, 3,
-    'hover details label each coincident neutral-axis point without duplicating the centroid label');
-  assert.ok(svg.querySelector('[data-testid="cg-dimensions"]'), 'coincident centroidal hover remains available');
-  for (const marker of [plasticXPoint, plasticYPoint, elasticPoint]) {
-    assert.equal(marker.getAttribute('data-hovered'), 'true', 'coincident neutral-axis markers highlight on hover');
-  }
-  await act(async () => {
-    svg.dispatchEvent(new dom.window.MouseEvent('pointermove', { bubbles: true, clientX: 1000, clientY: 1000 }));
-  });
-  assert.equal(svg.querySelector('[data-testid="reference-point-hover"]'), null, 'point-hover details clear when the cursor moves away from the reference point');
+  const plasticHoverPoint = linePoint(plasticXAxis, 0.75);
+  await dispatchHover(plasticHoverPoint.x, plasticHoverPoint.y);
+  const plasticHover = svg.querySelector<SVGGElement>('[data-testid="axis-line-hover"]');
+  assert.match(plasticHover?.getAttribute('data-axis-ids') ?? '', /plastic-x/, 'hover resolves directly to a plastic axis line');
+  assert.match(plasticHover?.getAttribute('data-axis-ids') ?? '', /principal-u/, 'coincident elastic reference is included in line hover');
+  assert.match(plasticHover?.getAttribute('data-axis-labels') ?? '', /Plastic neutral axis X/);
+  assert.match(plasticHover?.getAttribute('data-axis-labels') ?? '', /Elastic neutral axis reference U/);
+  assert.ok(svg.querySelector('[data-testid="axis-line-dimensions"]'), 'hovering an analysis axis shows edge dimensions');
+  assert.ok(svg.querySelector('[data-testid="cg-dimensions"]') === null, 'axis-line hover does not replace centroid hover away from its point');
+
+  await dispatchHover(1000, -1000);
+  assert.equal(svg.querySelector('[data-testid="axis-line-hover"]'), null, 'axis hover details clear when the cursor leaves the axis aperture');
+  assert.equal(svg.querySelector('[data-testid="cg-dimensions"]'), null);
 
   const triangleButton = [...document.querySelectorAll<HTMLButtonElement>('button')]
     .find(button => button.textContent?.includes('Triangle'));
-  assert.ok(triangleButton, 'an asymmetric section can be added for independent marker hover coverage');
+  assert.ok(triangleButton, 'an asymmetric section can be added for independent axis-hover coverage');
   await act(async () => triangleButton.click());
   await act(async () => new Promise(resolve => setTimeout(resolve, 15)));
-  const offsetPlasticPoint = svg.querySelector<SVGGElement>('[data-testid="axis-point-plastic-x"]')!;
-  const offsetElasticPoint = svg.querySelector<SVGGElement>('[data-testid="axis-point-elastic-reference"]')!;
-  assert.ok(Math.abs(Number(offsetPlasticPoint.getAttribute('data-point-y')) - Number(offsetElasticPoint.getAttribute('data-point-y'))) > 0.25,
-    'an asymmetric plastic neutral-axis point is distinct from the elastic reference');
-  const offsetX = Number(offsetPlasticPoint.getAttribute('data-point-x'));
-  const offsetY = Number(offsetPlasticPoint.getAttribute('data-point-y'));
-  await act(async () => {
-    svg.dispatchEvent(new dom.window.MouseEvent('pointermove', {
-      bubbles: true,
-      clientX: offsetX,
-      clientY: -offsetY,
-    }));
-  });
-  const offsetHover = svg.querySelector<SVGGElement>('[data-testid="reference-point-hover"]');
-  assert.equal(offsetHover?.getAttribute('data-point-id'), 'plastic-x', 'hover resolves to the nearest distinct plastic point');
-  assert.ok(offsetHover?.querySelector('[data-point-hover-label="Plastic neutral axis X"]'));
+  const offsetPlasticX = svg.querySelector<SVGLineElement>('[data-testid="axis-plastic-x"]')!;
+  const elasticReferenceLines = [...svg.querySelectorAll<SVGLineElement>('[data-axis-kind="elastic-reference"]')];
+  const horizontalElasticLine = elasticReferenceLines.find(line =>
+    Math.abs(Number(line.getAttribute('y1')) - Number(line.getAttribute('y2'))) < 1e-6,
+  );
+  assert.ok(horizontalElasticLine, 'an elastic reference axis should remain available');
+  assert.ok(Math.abs(Number(offsetPlasticX.getAttribute('y1')) - Number(horizontalElasticLine.getAttribute('y1'))) > 0.25,
+    'plastic and elastic axes are distinct for the asymmetric section');
+
+  const distinctPlasticPoint = linePoint(offsetPlasticX, 0.75);
+  await dispatchHover(distinctPlasticPoint.x, distinctPlasticPoint.y);
+  const distinctPlasticHover = svg.querySelector<SVGGElement>('[data-testid="axis-line-hover"]');
+  assert.equal(distinctPlasticHover?.getAttribute('data-axis-id'), 'plastic-x', 'plastic line hover selects the offset plastic neutral axis');
+  assert.match(distinctPlasticHover?.getAttribute('data-axis-labels') ?? '', /Plastic neutral axis X/);
+  assert.ok(distinctPlasticHover?.querySelector('[data-axis-hover-label="Plastic neutral axis X"]'));
+
+  const distinctElasticPoint = linePoint(horizontalElasticLine, 0.75);
+  await dispatchHover(distinctElasticPoint.x, distinctElasticPoint.y);
+  const distinctElasticHover = svg.querySelector<SVGGElement>('[data-testid="axis-line-hover"]');
+  assert.equal(distinctElasticHover?.getAttribute('data-axis-id'), 'principal-u', 'elastic line hover selects the elastic reference axis');
+  assert.match(distinctElasticHover?.getAttribute('data-axis-labels') ?? '', /Elastic neutral axis reference U/);
+  assert.ok(distinctElasticHover?.querySelector('[data-axis-hover-label="Elastic neutral axis reference U"]'));
 
   await act(async () => axesToggle.click());
   assert.equal(svg.querySelector('[data-testid="canvas-origin-axes"]'), null);
   assert.equal(svg.querySelector('[data-testid="canvas-analysis-axes"]'), null);
   assert.equal(svg.querySelector('[data-testid="axis-label-x"]'), null);
   assert.equal(svg.querySelector('[data-testid="axis-label-u"]'), null);
-  assert.equal(svg.querySelector('[data-testid="axis-point-plastic-x"]'), null);
-  assert.equal(svg.querySelector('[data-testid="axis-point-elastic-reference"]'), null);
-  assert.equal(svg.querySelector('[data-testid="reference-point-hover"]'), null);
+  assert.equal(svg.querySelector('[data-testid="centroid-marker"]'), null);
+  assert.equal(svg.querySelector('[data-testid="axis-line-hover"]'), null);
   assert.equal(document.querySelector('[data-testid="axis-legend"]'), null);
 
   await act(async () => root.unmount());
   dom.window.close();
-  console.log('Canvas axis UI checks passed: overlays, legend, and all-axes toggle.');
+  console.log('Canvas axis UI checks passed: overlays, line/centroid hover, legend, and all-axes toggle.');
 }
 
 main().catch(error => {

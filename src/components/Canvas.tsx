@@ -27,7 +27,7 @@ const GUIDE_ALIGN_PX = 8;
 const GUIDE_PERP_PX = 220;
 /** How close the cursor must be to the selected object to show hover guides (px). */
 const GUIDE_HOVER_APERTURE_PX = 14;
-/** Hover aperture around centroid/analysis markers that reveals edge dimensions (px). */
+/** Screen-space hover tolerance for the centroid marker and analysis-axis lines. */
 const CG_HOVER_PX = 12;
 
 import { computeCgDimensions, isNearCg, type CgDimensions } from '@/engine/cgDimensions';
@@ -61,22 +61,16 @@ const EMPTY_ORIGIN_AXIS_EXTENT_PX = 1000;
 
 type OverlayAxisLine = { id: string; segment: AxisSegment };
 type AxisLabel = { id: 'x' | 'y' | 'u' | 'v'; position: Point };
-type AnalysisPointMarker = {
+type HoverableAxis = {
   id: string;
   label: string;
   kind: 'plastic' | 'elastic';
-  point: Point;
+  segment: AxisSegment;
 };
-type HoverReferencePoint = AnalysisPointMarker | {
-  id: 'centroid';
-  label: 'Centroid';
-  kind: 'centroid';
+type AxisLineHover = {
   point: Point;
-};
-type ReferencePointHover = {
-  point: Point;
-  primary: HoverReferencePoint;
-  coincidentPoints: HoverReferencePoint[];
+  primary: HoverableAxis;
+  coincidentAxes: HoverableAxis[];
 };
 
 type AnalysisAxisOverlay = {
@@ -86,7 +80,6 @@ type AnalysisAxisOverlay = {
   plastic: OverlayAxisLine[];
   principal: OverlayAxisLine[];
   elastic: OverlayAxisLine[];
-  points: AnalysisPointMarker[];
   principalAreElastic: boolean;
   labels: AxisLabel[];
   centroidDetail: string;
@@ -593,42 +586,6 @@ export default function Canvas({ store, showGrid, showAxes, osnap, osnapLabels =
       elasticDetail = `Pure-bending reference · U/V directions · α ${formatAxisCoordinate(props.principalAngle)}°`;
     }
 
-    // Mark the equal-area axes where they cross the perpendicular centroidal
-    // axis. The elastic marker is the closest point on its neutral axis to the
-    // centroid (or the shared U/V reference point when there is no load case).
-    const points: AnalysisPointMarker[] = [];
-    if (plasticX) {
-      points.push({
-        id: 'plastic-x',
-        label: 'Plastic neutral axis X',
-        kind: 'plastic',
-        point: { x: center.x, y: center.y + props.zP },
-      });
-    }
-    if (plasticY) {
-      points.push({
-        id: 'plastic-y',
-        label: 'Plastic neutral axis Y',
-        kind: 'plastic',
-        point: { x: center.x + props.yP, y: center.y },
-      });
-    }
-    if (principalAreElastic) {
-      points.push({
-        id: 'elastic-reference',
-        label: 'Elastic neutral axis reference',
-        kind: 'elastic',
-        point: center,
-      });
-    } else if (elastic[0]) {
-      points.push({
-        id: 'elastic',
-        label: 'Elastic neutral axis',
-        kind: 'elastic',
-        point: closestPointOnSegment(center, elastic[0].segment),
-      });
-    }
-
     const makeLabel = (
       id: AxisLabel['id'],
       axis: OverlayAxisLine | null,
@@ -661,7 +618,6 @@ export default function Canvas({ store, showGrid, showAxes, osnap, osnapLabels =
       plastic,
       principal,
       elastic,
-      points,
       principalAreElastic,
       labels,
       centroidDetail: `x̄ ${formatAxisCoordinate(center.x)} · ȳ ${formatAxisCoordinate(center.y)}`,
@@ -673,37 +629,58 @@ export default function Canvas({ store, showGrid, showAxes, osnap, osnapLabels =
   const cgPoint = useMemo<Point | null>(() => store.properties && store.properties.area > 0
     ? { x: store.properties.centroidX, y: store.properties.centroidY }
     : null, [store.properties]);
-  const referencePointHover = useMemo<ReferencePointHover | null>(() => {
-    if (!showAxes || !pointerInside || dragId || isPanning || selRect) return null;
-    const candidates: HoverReferencePoint[] = [
-      ...(cgPoint ? [{ id: 'centroid' as const, label: 'Centroid' as const, kind: 'centroid' as const, point: cgPoint }] : []),
-      ...(axisOverlay?.points ?? []),
-    ];
-    const aperture = Math.max(CG_HOVER_PX * pxNow, viewBox.w * 0.015 * 1.2);
-    let nearest: { candidate: HoverReferencePoint; distance: number } | null = null;
-    for (const candidate of candidates) {
-      const distance = Math.hypot(mouseWorld.x - candidate.point.x, mouseWorld.y - candidate.point.y);
-      if (distance < (nearest?.distance ?? Infinity)) nearest = { candidate, distance };
-    }
-    if (!nearest || !isNearCg(mouseWorld, nearest.candidate.point, aperture)) return null;
-
-    // Multiple physically distinct references can coincide (e.g. a symmetric
-    // rectangle has centroidal, plastic and elastic reference points in one spot).
-    const nearestPoint = nearest.candidate.point;
-    const coincidenceTolerance = Math.max(pxNow * 0.25, 1e-9);
-    const coincidentPoints = candidates.filter(candidate =>
-      Math.hypot(candidate.point.x - nearestPoint.x, candidate.point.y - nearestPoint.y) <= coincidenceTolerance,
-    );
-    return { point: nearestPoint, primary: nearest.candidate, coincidentPoints };
-  }, [showAxes, pointerInside, dragId, isPanning, selRect, cgPoint, axisOverlay, mouseWorld, pxNow, viewBox.w]);
-  const hoveredReferencePoint = referencePointHover?.point ?? null;
-  const referenceDimensions = useMemo<CgDimensions | null>(
-    () => hoveredReferencePoint ? computeCgDimensions(store.project.components, hoveredReferencePoint) : null,
-    [hoveredReferencePoint, store.project.components],
+  const hoverAperture = Math.max(CG_HOVER_PX * pxNow, viewBox.w * 0.015 * 1.2);
+  const cgHover = showAxes && !!cgPoint && pointerInside && !dragId && !isPanning && !selRect
+    && isNearCg(mouseWorld, cgPoint, hoverAperture);
+  const cgDims = useMemo<CgDimensions | null>(
+    () => (cgHover && cgPoint ? computeCgDimensions(store.project.components, cgPoint) : null),
+    [cgHover, cgPoint, store.project.components],
   );
-  const hoveredMarkerIds = useMemo(
-    () => new Set(referencePointHover?.coincidentPoints.filter(point => point.kind !== 'centroid').map(point => point.id) ?? []),
-    [referencePointHover],
+  const axisLineHover = useMemo<AxisLineHover | null>(() => {
+    if (!axisOverlay || !pointerInside || dragId || isPanning || selRect || cgHover) return null;
+    const plasticAxes: HoverableAxis[] = axisOverlay.plastic.map(axis => ({
+      id: axis.id,
+      label: `Plastic neutral axis ${axis.id.endsWith('-x') ? 'X' : 'Y'}`,
+      kind: 'plastic',
+      segment: axis.segment,
+    }));
+    const elasticAxes: HoverableAxis[] = axisOverlay.principalAreElastic
+      ? axisOverlay.principal.map(axis => ({
+          id: axis.id,
+          label: `Elastic neutral axis reference ${axis.id.endsWith('-u') ? 'U' : 'V'}`,
+          kind: 'elastic',
+          segment: axis.segment,
+        }))
+      : axisOverlay.elastic.map(axis => ({
+          id: axis.id,
+          label: 'Elastic neutral axis',
+          kind: 'elastic',
+          segment: axis.segment,
+        }));
+    const candidates = [...plasticAxes, ...elasticAxes].map(axis => {
+      const point = closestPointOnSegment(mouseWorld, axis.segment);
+      return { axis, point, distance: Math.hypot(mouseWorld.x - point.x, mouseWorld.y - point.y) };
+    });
+    let nearest: (typeof candidates)[number] | null = null;
+    for (const candidate of candidates) {
+      if (candidate.distance < (nearest?.distance ?? Infinity)) nearest = candidate;
+    }
+    if (!nearest || nearest.distance > hoverAperture) return null;
+
+    const nearestPoint = nearest.point;
+    const coincidenceTolerance = Math.max(pxNow * 0.25, 1e-9);
+    const coincidentAxes = candidates
+      .filter(candidate => Math.hypot(candidate.point.x - nearestPoint.x, candidate.point.y - nearestPoint.y) <= coincidenceTolerance)
+      .map(candidate => candidate.axis);
+    return { point: nearestPoint, primary: nearest.axis, coincidentAxes };
+  }, [axisOverlay, pointerInside, dragId, isPanning, selRect, cgHover, mouseWorld, hoverAperture, pxNow]);
+  const axisHoverX = axisLineHover?.point.x;
+  const axisHoverY = axisLineHover?.point.y;
+  const axisLineDimensions = useMemo<CgDimensions | null>(
+    () => axisHoverX === undefined || axisHoverY === undefined
+      ? null
+      : computeCgDimensions(store.project.components, { x: axisHoverX, y: axisHoverY }),
+    [axisHoverX, axisHoverY, store.project.components],
   );
 
   // Guides shown now: drag guides while dragging, otherwise hover guides for
@@ -973,39 +950,35 @@ export default function Canvas({ store, showGrid, showAxes, osnap, osnapLabels =
               palette={palette}
             />
           )}
-          {/* Neutral-axis point markers are drawn above the centroid crosshair. */}
-          {axisOverlay?.points.map(marker => (
-            <NeutralAxisPointMarker
-              key={marker.id}
-              marker={marker}
-              size={pxNow}
-              color={marker.kind === 'plastic' ? palette.plasticAxis : palette.elasticAxis}
+          {/* Centroid hover remains point-based; analysis-axis hover is handled along each line. */}
+          {cgDims && (
+            <ReferencePointDimensionLayer
+              dims={cgDims}
+              px={pxNow}
+              lineColor={palette.centroid}
               halo={palette.background}
-              hovered={hoveredMarkerIds.has(marker.id)}
+              units={store.project.units}
+              testId="cg-dimensions"
             />
-          ))}
-          {/* Hover any analysis reference point for the same edge dimensions as the centroid. */}
-          {referenceDimensions && referencePointHover && (
+          )}
+          {axisLineDimensions && axisLineHover && (
             <g
-              data-testid="reference-point-hover"
-              data-point-id={referencePointHover.primary.id}
-              data-point-kind={referencePointHover.primary.kind}
-              data-point-labels={referencePointHover.coincidentPoints.map(point => point.label).join(' · ')}
-              aria-label={`Reference point dimensions: ${referencePointHover.coincidentPoints.map(point => point.label).join(', ')}`}
+              data-testid="axis-line-hover"
+              data-axis-id={axisLineHover.primary.id}
+              data-axis-kind={axisLineHover.primary.kind}
+              data-axis-ids={axisLineHover.coincidentAxes.map(axis => axis.id).join(' · ')}
+              data-axis-labels={axisLineHover.coincidentAxes.map(axis => axis.label).join(' · ')}
+              aria-label={`Axis dimensions: ${axisLineHover.coincidentAxes.map(axis => axis.label).join(', ')}`}
               pointerEvents="none"
             >
               <ReferencePointDimensionLayer
-                dims={referenceDimensions}
+                dims={axisLineDimensions}
                 px={pxNow}
-                lineColor={referencePointHover.primary.kind === 'plastic'
-                  ? palette.plasticAxis
-                  : referencePointHover.primary.kind === 'elastic' ? palette.elasticAxis : palette.centroid}
+                lineColor={axisLineHover.primary.kind === 'plastic' ? palette.plasticAxis : palette.elasticAxis}
                 halo={palette.background}
                 units={store.project.units}
-                testId={referencePointHover.primary.kind === 'centroid' ? 'cg-dimensions' : 'axis-point-dimensions'}
-                labelLines={referencePointHover.coincidentPoints
-                  .filter(point => point.kind !== 'centroid')
-                  .map(point => point.label)}
+                testId="axis-line-dimensions"
+                labelLines={axisLineHover.coincidentAxes.map(axis => axis.label)}
               />
             </g>
           )}
@@ -1283,42 +1256,6 @@ function ComponentRenderer({ comp, selected, preview = false, strokeWidth, fontS
   );
 }
 
-function NeutralAxisPointMarker({ marker, size, color, halo, hovered }: {
-  marker: AnalysisPointMarker;
-  size: number;
-  color: string;
-  halo: string;
-  hovered: boolean;
-}) {
-  const radius = (hovered ? 6 : 4.5) * size;
-  const strokeWidth = (hovered ? 2 : 1.5) * size;
-  const point = marker.point;
-  return (
-    <g
-      data-testid={`axis-point-${marker.id}`}
-      data-axis-point-kind={marker.kind}
-      data-point-x={point.x}
-      data-point-y={point.y}
-      data-hovered={hovered ? 'true' : 'false'}
-      aria-label={`${marker.label} (${formatAxisCoordinate(point.x)}, ${formatAxisCoordinate(point.y)})`}
-      pointerEvents="none"
-    >
-      <title>{`${marker.label} · (${formatAxisCoordinate(point.x)}, ${formatAxisCoordinate(point.y)})`}</title>
-      {marker.kind === 'plastic' ? (
-        <polygon
-          points={`${point.x},${point.y - radius} ${point.x + radius},${point.y} ${point.x},${point.y + radius} ${point.x - radius},${point.y}`}
-          fill={halo}
-          stroke={color}
-          strokeWidth={strokeWidth}
-        />
-      ) : (
-        <circle cx={point.x} cy={point.y} r={radius} fill={halo} stroke={color} strokeWidth={strokeWidth} />
-      )}
-      <circle cx={point.x} cy={point.y} r={1.35 * size} fill={color} stroke={halo} strokeWidth={0.75 * size} />
-    </g>
-  );
-}
-
 function CentroidMarker({ cx, cy, size, principalAngle, showPrincipal, axisLen, strokeWidth, palette }: {
   cx: number;
   cy: number;
@@ -1334,7 +1271,7 @@ function CentroidMarker({ cx, cy, size, principalAngle, showPrincipal, axisLen, 
   const sin = Math.sin(rad);
 
   return (
-    <g>
+    <g data-testid="centroid-marker">
       {/* Centroid crosshair */}
       <circle cx={cx} cy={cy} r={size} fill="none" stroke={palette.centroid} strokeWidth={strokeWidth} />
       <line x1={cx - size * 1.5} y1={cy} x2={cx + size * 1.5} y2={cy} stroke={palette.centroid} strokeWidth={strokeWidth * 0.7} />
@@ -1576,7 +1513,7 @@ function ReferencePointDimensionLayer({ dims, px, lineColor, halo, units, testId
       {labelLines.map((label, index) => (
         <text
           key={`reference-label-${index}`}
-          data-point-hover-label={label}
+          data-axis-hover-label={label}
           x={cg.x + 7 * px}
           y={-(cg.y + (13 + index * 12) * px)}
           transform="scale(1,-1)"
