@@ -102,9 +102,11 @@ function hollowCircleProps(g: ComponentGeometry, pos: Point): PrimitiveProps {
   return { area, Ix_local: Ix, Iy_local: Ix, Ixy_local: 0, cx: pos.x, cy: pos.y, outline: circleOutline(ro, pos) };
 }
 
-function triangleProps(g: ComponentGeometry, pos: Point): PrimitiveProps {
+function triangleProps(g: ComponentGeometry, pos: Point, rot: number): PrimitiveProps {
   const verts = g.vertices ?? [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 50, y: 100 }];
-  const [p1, p2, p3] = verts.map(v => ({ x: v.x + pos.x, y: v.y + pos.y }));
+  let transformed = verts.map(v => ({ x: v.x + pos.x, y: v.y + pos.y }));
+  if (rot !== 0) transformed = transformed.map(point => rotatePoint(point, rot, pos));
+  const [p1, p2, p3] = transformed;
   const area = Math.abs((p1.x * (p2.y - p3.y) + p2.x * (p3.y - p1.y) + p3.x * (p1.y - p2.y)) / 2);
   const cx = (p1.x + p2.x + p3.x) / 3;
   const cy = (p1.y + p2.y + p3.y) / 3;
@@ -526,84 +528,224 @@ export function computeComponentTorsion(comp: SectionComponent): number {
   }
 }
 
-// ─── Strip integration (equal-area axes & plastic moduli) ─────────────────
-// The section is sampled along a direction φ by measuring the chord length
-// L(s) perpendicular to s = x·cosφ + y·sinφ. Chords use the even-odd rule per
-// component polygon; add/subtract components contribute signed lengths, which
-// mirrors the existing composite (positive/negative contribution) approach.
+// ─── Plastic section modulus and equal-area axis integration ──────────────
+// Plastic properties are integrated from polygonal material boundaries. Every
+// straight-edge interval is handled by exact polygon clipping (no fixed strip
+// count), so thin webs and small cut-outs cannot disappear between samples.
 
 interface SignedOutline { pts: Point[]; sign: number; }
+interface PolygonMoments { area: number; firstMomentS: number; }
+interface SectionPlasticScan { axisPosition: number; modulus: number; }
 
-function sectionStripScan(polys: SignedOutline[], phi: number, nStrips = 1024) {
-  const cos = Math.cos(phi), sin = Math.sin(phi);
-  let sMin = Infinity, sMax = -Infinity;
-  const rotated: { st: { s: number; t: number }[]; sign: number }[] = [];
-  for (const { pts, sign } of polys) {
-    const st = pts.map(p => {
-      const s = p.x * cos + p.y * sin;
-      if (s < sMin) sMin = s;
-      if (s > sMax) sMax = s;
-      return { s, t: -p.x * sin + p.y * cos };
-    });
-    rotated.push({ st, sign });
-  }
-  if (!Number.isFinite(sMin) || sMax - sMin < 1e-12) return null;
+// Curves use a fine chord approximation; per-component area is rescaled to its analytic area.
+const PLASTIC_CURVE_SEGMENTS = 256;
 
-  const ds = (sMax - sMin) / nStrips;
-  const L = new Float64Array(nStrips);
-  const ts: number[] = [];
-  for (let k = 0; k < nStrips; k++) {
-    const s = sMin + (k + 0.5) * ds;
-    let len = 0;
-    for (const poly of rotated) {
-      ts.length = 0;
-      const n = poly.st.length;
-      for (let i = 0; i < n; i++) {
-        const a = poly.st[i], b = poly.st[(i + 1) % n];
-        if ((a.s <= s && b.s > s) || (b.s <= s && a.s > s)) {
-          const f = (s - a.s) / (b.s - a.s);
-          ts.push(a.t + f * (b.t - a.t));
+function ellipsePlasticOutline(comp: SectionComponent): Point[] {
+  const a = (comp.geometry.majorAxis ?? 200) / 2;
+  const b = (comp.geometry.minorAxis ?? 100) / 2;
+  return Array.from({ length: PLASTIC_CURVE_SEGMENTS }, (_, i) => {
+    const angle = (2 * Math.PI * i) / PLASTIC_CURVE_SEGMENTS;
+    const point = {
+      x: comp.position.x + a * Math.cos(angle),
+      y: comp.position.y + b * Math.sin(angle),
+    };
+    return comp.rotation !== 0 ? rotatePoint(point, comp.rotation, comp.position) : point;
+  });
+}
+
+function stablePolygonSignedArea(points: Point[]): number {
+  if (points.length < 3) return 0;
+  const origin = points[0];
+  return polygonArea(points.map(point => ({ x: point.x - origin.x, y: point.y - origin.y })));
+}
+
+function componentPlasticOutlines(comp: SectionComponent, primitive: PrimitiveProps): SignedOutline[] {
+  const { geometry, position, rotation } = comp;
+  const worldRing = (ring: Point[]) => ring.map(point => {
+    const translated = { x: point.x + position.x, y: point.y + position.y };
+    return rotation !== 0 ? rotatePoint(translated, rotation, position) : translated;
+  });
+  type MaterialRing = { pts: Point[]; materialSign: number };
+  let rings: MaterialRing[];
+
+  // Combined/custom regions retain independent outer and void rings. Their
+  // winding is canonical: outers are CCW and holes are CW.
+  if (geometry.rings?.length) {
+    rings = geometry.rings
+      .filter(ring => ring.length >= 3)
+      .map(ring => ({
+        pts: worldRing(ring),
+        // Inspect winding in the component-local frame to avoid loss of
+        // precision when a small section is translated far from the origin.
+        materialSign: stablePolygonSignedArea(ring) < 0 ? -1 : 1,
+      }));
+  } else {
+    switch (comp.type) {
+      case 'circle':
+        rings = [{ pts: circleOutline(geometry.radius ?? 0, position, PLASTIC_CURVE_SEGMENTS), materialSign: 1 }];
+        break;
+      case 'hollow-circle': {
+        const outer = geometry.outerRadius ?? 0;
+        const inner = geometry.innerRadius ?? 0;
+        rings = [{ pts: circleOutline(outer, position, PLASTIC_CURVE_SEGMENTS), materialSign: 1 }];
+        if (inner > 0) rings.push({ pts: circleOutline(inner, position, PLASTIC_CURVE_SEGMENTS), materialSign: -1 });
+        break;
+      }
+      case 'box': {
+        const width = geometry.width ?? 200;
+        const height = geometry.height ?? 300;
+        const thickness = geometry.wallThickness ?? 10;
+        const innerWidth = width - 2 * thickness;
+        const innerHeight = height - 2 * thickness;
+        rings = [{ pts: rectangleOutline(width, height, position, rotation), materialSign: 1 }];
+        if (innerWidth > 0 && innerHeight > 0) {
+          rings.push({ pts: rectangleOutline(innerWidth, innerHeight, position, rotation), materialSign: -1 });
         }
+        break;
       }
-      if (ts.length >= 2) {
-        ts.sort((p, q) => p - q);
-        let pl = 0;
-        for (let i = 0; i + 1 < ts.length; i += 2) pl += ts[i + 1] - ts[i];
-        len += poly.sign * pl;
+      case 'hollow-rectangle': {
+        const width = geometry.width ?? 200;
+        const height = geometry.height ?? 300;
+        const innerWidth = geometry.innerWidth ?? 180;
+        const innerHeight = geometry.innerHeight ?? 280;
+        rings = [{ pts: rectangleOutline(width, height, position, rotation), materialSign: 1 }];
+        if (innerWidth > 0 && innerHeight > 0) {
+          rings.push({ pts: rectangleOutline(innerWidth, innerHeight, position, rotation), materialSign: -1 });
+        }
+        break;
       }
+      case 'ellipse':
+        rings = [{ pts: ellipsePlasticOutline(comp), materialSign: 1 }];
+        break;
+      default:
+        rings = primitive.outline.length >= 3
+          ? [{ pts: primitive.outline, materialSign: 1 }]
+          : [];
     }
-    L[k] = len > 0 ? len : 0;
   }
-  return { sMin, ds, L, nStrips };
+
+  const geometricArea = rings.reduce(
+    (sum, ring) => sum + ring.materialSign * Math.abs(stablePolygonSignedArea(ring.pts)),
+    0,
+  );
+  if (!Number.isFinite(geometricArea) || geometricArea <= 0 || primitive.area <= 0) return [];
+
+  // Curved primitives are represented by fine polygons; scale each component's
+  // contours to its exact analytic area before combining it with other shapes.
+  const scale = primitive.area / geometricArea;
+  const componentSign = comp.operation === 'subtract' ? -1 : 1;
+  return rings.map(ring => ({
+    pts: ring.pts,
+    sign: componentSign * ring.materialSign * scale,
+  }));
 }
 
-/** Position of the equal-area axis measured along direction φ (from origin). */
-function equalAreaPosition(scan: NonNullable<ReturnType<typeof sectionStripScan>>): number {
-  const { sMin, ds, L, nStrips } = scan;
-  let total = 0;
-  for (let k = 0; k < nStrips; k++) total += L[k];
-  const half = total / 2;
-  let cum = 0;
-  for (let k = 0; k < nStrips; k++) {
-    const a = L[k];
-    if (cum + a >= half) {
-      const frac = a > 0 ? (half - cum) / a : 0;
-      return sMin + (k + frac) * ds;
-    }
-    cum += a;
+/** Signed area and first moment along s for an arbitrary-winding polygon. */
+function polygonMoments(points: Point[]): PolygonMoments {
+  if (points.length < 3) return { area: 0, firstMomentS: 0 };
+  let twiceArea = 0;
+  let sixTimesFirstMoment = 0;
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    const cross = a.x * b.y - b.x * a.y;
+    twiceArea += cross;
+    sixTimesFirstMoment += (a.x + b.x) * cross;
   }
-  return sMin + (nStrips * ds) / 2;
+  if (twiceArea === 0) return { area: 0, firstMomentS: 0 };
+  const orientation = twiceArea < 0 ? -1 : 1;
+  return {
+    area: Math.abs(twiceArea) / 2,
+    firstMomentS: orientation * sixTimesFirstMoment / 6,
+  };
 }
 
-/** ∫|s − s0| dA computed from the strip scan (plastic first moment). */
-function absFirstMoment(scan: NonNullable<ReturnType<typeof sectionStripScan>>, s0: number): number {
-  const { sMin, ds, L, nStrips } = scan;
-  let sum = 0;
-  for (let k = 0; k < nStrips; k++) {
-    const s = sMin + (k + 0.5) * ds;
-    sum += Math.abs(s - s0) * L[k];
+/** Clip a projected ring to the lower half-plane s <= limit. */
+function clipRingAtS(points: Point[], limit: number): Point[] {
+  if (points.length < 3) return [];
+  const clipped: Point[] = [];
+  let previous = points[points.length - 1];
+  let previousInside = previous.x <= limit;
+  for (const current of points) {
+    const currentInside = current.x <= limit;
+    if (currentInside !== previousInside) {
+      const fraction = (limit - previous.x) / (current.x - previous.x);
+      clipped.push({ x: limit, y: previous.y + fraction * (current.y - previous.y) });
+    }
+    if (currentInside) clipped.push(current);
+    previous = current;
+    previousInside = currentInside;
   }
-  return sum * ds;
+  return clipped;
+}
+
+/**
+ * Find the equal-area cut and ∫|s−sP|dA about it. All coordinates are shifted
+ * to the section centroid before projection, so positions stay translation
+ * invariant and numerically well-conditioned.
+ */
+function sectionPlasticScan(
+  outlines: SignedOutline[],
+  phi: number,
+  centroid: Point,
+  targetArea: number,
+): SectionPlasticScan | null {
+  if (!Number.isFinite(targetArea) || targetArea <= 0 || outlines.length === 0) return null;
+  const cos = Math.cos(phi), sin = Math.sin(phi);
+  let minS = Infinity, maxS = -Infinity;
+  const projected = outlines.map(({ pts, sign }) => ({
+    sign,
+    pts: pts.map(point => {
+      const dx = point.x - centroid.x;
+      const dy = point.y - centroid.y;
+      const projectedPoint = { x: dx * cos + dy * sin, y: -dx * sin + dy * cos };
+      minS = Math.min(minS, projectedPoint.x);
+      maxS = Math.max(maxS, projectedPoint.x);
+      return projectedPoint;
+    }),
+  }));
+  if (!Number.isFinite(minS) || !Number.isFinite(maxS) || maxS <= minS) return null;
+
+  let geometricArea = 0;
+  let geometricFirstMoment = 0;
+  for (const polygon of projected) {
+    const moments = polygonMoments(polygon.pts);
+    geometricArea += polygon.sign * moments.area;
+    geometricFirstMoment += polygon.sign * moments.firstMomentS;
+  }
+  if (!Number.isFinite(geometricArea) || geometricArea <= 0) return null;
+
+  const momentsBelow = (limit: number): PolygonMoments => {
+    let area = 0;
+    let firstMomentS = 0;
+    for (const polygon of projected) {
+      const moments = polygonMoments(clipRingAtS(polygon.pts, limit));
+      area += polygon.sign * moments.area;
+      firstMomentS += polygon.sign * moments.firstMomentS;
+    }
+    return { area, firstMomentS };
+  };
+
+  const halfArea = geometricArea / 2;
+  let low = minS;
+  let high = maxS;
+  for (let i = 0; i < 80; i += 1) {
+    const middle = (low + high) / 2;
+    if (middle === low || middle === high) break;
+    if (momentsBelow(middle).area < halfArea) low = middle;
+    else high = middle;
+  }
+  const axisPosition = (low + high) / 2;
+  const below = momentsBelow(axisPosition);
+  const aboveArea = geometricArea - below.area;
+  const aboveFirstMoment = geometricFirstMoment - below.firstMomentS;
+  const modulus = axisPosition * below.area - below.firstMomentS
+    + aboveFirstMoment - axisPosition * aboveArea;
+  const areaScale = targetArea / geometricArea;
+  return {
+    axisPosition,
+    modulus: Math.max(0, modulus * areaScale),
+  };
 }
 
 // ─── Geometry hit-testing helpers (rectangular selection) ─────────────────
@@ -670,7 +812,7 @@ export function computeComponentProps(comp: SectionComponent): PrimitiveProps {
     case 'rectangle': return rectangleProps(geometry, position, rotation);
     case 'circle': return circleProps(geometry, position);
     case 'hollow-circle': return hollowCircleProps(geometry, position);
-    case 'triangle': return triangleProps(geometry, position);
+    case 'triangle': return triangleProps(geometry, position, rotation);
     case 'polygon':
     case 'custom-shape': return polygonProps(geometry, position, rotation);
     case 'i-section': return iSectionProps(geometry, position, rotation);
@@ -881,24 +1023,26 @@ export function computeSectionProperties(components: SectionComponent[]): {
   }
   if (It < 0) It = 0;
 
-  // ─── Plastic moduli & equal-area axes (strip integration) ───────────────
-  const outlines: SignedOutline[] = visibleComps
-    .filter(c => compProps.get(c.id)!.outline.length >= 3)
-    .map(c => ({ pts: compProps.get(c.id)!.outline, sign: c.operation === 'subtract' ? -1 : 1 }));
+  // ─── Plastic moduli & equal-area axes (polygon integration) ─────────────
+  const outlines: SignedOutline[] = visibleComps.flatMap(comp =>
+    componentPlasticOutlines(comp, compProps.get(comp.id)!),
+  );
+  const centroid = { x: cx, y: cy };
 
   // Y axis (horizontal user axis): s measured along global x (φ = 0)
-  const scanY = sectionStripScan(outlines, 0);
-  const yP = scanY ? equalAreaPosition(scanY) - cx : 0;
+  const scanY = sectionPlasticScan(outlines, 0, centroid, totalArea);
+  const yP = scanY?.axisPosition ?? 0;
   // Z axis (vertical user axis): s measured along global y (φ = 90°)
-  const scanZ = sectionStripScan(outlines, Math.PI / 2);
-  const zP = scanZ ? equalAreaPosition(scanZ) - cy : 0;
-  // U/V axes: s measured along principal directions
-  const scanU = sectionStripScan(outlines, alphaRad);
-  const uP = scanU ? equalAreaPosition(scanU) : 0;
-  const Wplv = scanU ? absFirstMoment(scanU, uP) : 0; // plastic modulus about V (∫|u−uP|dA)
-  const scanV = sectionStripScan(outlines, alphaRad + Math.PI / 2);
-  const vP = scanV ? equalAreaPosition(scanV) : 0;
-  const Wplu = scanV ? absFirstMoment(scanV, vP) : 0; // plastic modulus about U (∫|v−vP|dA)
+  const scanZ = sectionPlasticScan(outlines, Math.PI / 2, centroid, totalArea);
+  const zP = scanZ?.axisPosition ?? 0;
+  // U/V axes: s measured along principal directions. Wpl is the absolute
+  // first moment of area about the corresponding equal-area plastic axis.
+  const scanU = sectionPlasticScan(outlines, alphaRad, centroid, totalArea);
+  const uP = scanU?.axisPosition ?? 0;
+  const Wplv = scanU?.modulus ?? 0; // plastic modulus about V (∫|u−uP|dA)
+  const scanV = sectionPlasticScan(outlines, alphaRad + Math.PI / 2, centroid, totalArea);
+  const vP = scanV?.axisPosition ?? 0;
+  const Wplu = scanV?.modulus ?? 0; // plastic modulus about U (∫|v−vP|dA)
 
   traceSteps.push(
     { label: 'It (St. Venant)', formula: 'It = Σ(±Ji)', substitution: '', result: fmtSci(It), unit: 'mm⁴' },
