@@ -40,8 +40,8 @@ interface Props {
   store: StoreState;
   cad?: CadApi;
   showGrid: boolean;
-  /** Show/hide all canvas axes and analysis-axis overlays. */
-  showAxes: boolean;
+  /** Show/hide plastic and elastic neutral axes; centroidal axes remain visible. */
+  showNeutralAxes: boolean;
   /** Object Snap enabled (OSNAP / F3). */
   osnap: boolean;
   /** Show OSNAP dimensions / labels (independent of snapping). Default true. */
@@ -135,7 +135,7 @@ function positiveAxisLabelPoint(
 
 type SelectionRect = { x0: number; y0: number; x1: number; y1: number; mode: 'window' | 'crossing'; additive: boolean } | null;
 
-export default function Canvas({ store, showGrid, showAxes, osnap, osnapLabels = true, viewBox, setViewBox, dimensionFontScale, palette: paletteProp, cad }: Props) {
+export default function Canvas({ store, showGrid, showNeutralAxes, osnap, osnapLabels = true, viewBox, setViewBox, dimensionFontScale, palette: paletteProp, cad }: Props) {
   const palette = paletteProp ?? DEFAULT_PALETTE;
   const svgRef = useRef<SVGSVGElement>(null);
   const draftDrag = useRef<{ id: string; start: Point; delta: Point } | null>(null);
@@ -513,7 +513,7 @@ export default function Canvas({ store, showGrid, showAxes, osnap, osnapLabels =
     : 1;
   const axisOverlay = useMemo<AnalysisAxisOverlay | null>(() => {
     const props = store.properties;
-    if (!showAxes || !props || props.area <= 0) return null;
+    if (!props || props.area <= 0) return null;
 
     // The SVG viewBox is Y-down, while the drawing uses engineering Y-up.
     const viewport = visibleViewportBounds(viewBox, svgSize.w, svgSize.h);
@@ -625,19 +625,20 @@ export default function Canvas({ store, showGrid, showAxes, osnap, osnapLabels =
       principalDetail: `α ${formatAxisCoordinate(props.principalAngle)}°`,
       elasticDetail,
     };
-  }, [showAxes, store.properties, store.project.components, store.project.loads, store.stressResult, viewBox, svgSize, pxNow]);
+  }, [store.properties, store.project.components, store.project.loads, store.stressResult, viewBox, svgSize, pxNow]);
+  const hideElasticReferenceLabels = !showNeutralAxes && !!axisOverlay?.principalAreElastic;
   const cgPoint = useMemo<Point | null>(() => store.properties && store.properties.area > 0
     ? { x: store.properties.centroidX, y: store.properties.centroidY }
     : null, [store.properties]);
   const hoverAperture = Math.max(CG_HOVER_PX * pxNow, viewBox.w * 0.015 * 1.2);
-  const cgHover = showAxes && !!cgPoint && pointerInside && !dragId && !isPanning && !selRect
+  const cgHover = !!cgPoint && pointerInside && !dragId && !isPanning && !selRect
     && isNearCg(mouseWorld, cgPoint, hoverAperture);
   const cgDims = useMemo<CgDimensions | null>(
     () => (cgHover && cgPoint ? computeCgDimensions(store.project.components, cgPoint) : null),
     [cgHover, cgPoint, store.project.components],
   );
   const axisLineHover = useMemo<AxisLineHover | null>(() => {
-    if (!axisOverlay || !pointerInside || dragId || isPanning || selRect || cgHover) return null;
+    if (!showNeutralAxes || !axisOverlay || !pointerInside || dragId || isPanning || selRect || cgHover) return null;
     const plasticAxes: HoverableAxis[] = axisOverlay.plastic.map(axis => ({
       id: axis.id,
       label: `Plastic neutral axis ${axis.id.endsWith('-x') ? 'X' : 'Y'}`,
@@ -673,7 +674,7 @@ export default function Canvas({ store, showGrid, showAxes, osnap, osnapLabels =
       .filter(candidate => Math.hypot(candidate.point.x - nearestPoint.x, candidate.point.y - nearestPoint.y) <= coincidenceTolerance)
       .map(candidate => candidate.axis);
     return { point: nearestPoint, primary: nearest.axis, coincidentAxes };
-  }, [axisOverlay, pointerInside, dragId, isPanning, selRect, cgHover, mouseWorld, hoverAperture, pxNow]);
+  }, [showNeutralAxes, axisOverlay, pointerInside, dragId, isPanning, selRect, cgHover, mouseWorld, hoverAperture, pxNow]);
   const axisHoverX = axisLineHover?.point.x;
   const axisHoverY = axisLineHover?.point.y;
   const axisLineDimensions = useMemo<CgDimensions | null>(
@@ -772,23 +773,21 @@ export default function Canvas({ store, showGrid, showAxes, osnap, osnapLabels =
           </>
         )}
 
-        {/* Global coordinate axes */}
-        {showAxes && (
-          <g data-testid="canvas-origin-axes" pointerEvents="none">
-            <line
-              data-testid="canvas-origin-axis-x"
-              x1={axisOverlay?.originX?.start.x ?? -EMPTY_ORIGIN_AXIS_EXTENT_PX * pxNow} y1={0}
-              x2={axisOverlay?.originX?.end.x ?? EMPTY_ORIGIN_AXIS_EXTENT_PX * pxNow} y2={0}
-              stroke={palette.axisX} strokeWidth={viewBox.w * 0.001}
-            />
-            <line
-              data-testid="canvas-origin-axis-y"
-              x1={0} y1={axisOverlay?.originY ? -axisOverlay.originY.start.y : EMPTY_ORIGIN_AXIS_EXTENT_PX * pxNow}
-              x2={0} y2={axisOverlay?.originY ? -axisOverlay.originY.end.y : -EMPTY_ORIGIN_AXIS_EXTENT_PX * pxNow}
-              stroke={palette.axisY} strokeWidth={viewBox.w * 0.001}
-            />
-          </g>
-        )}
+        {/* Global coordinate axes remain visible when neutral-axis overlays are toggled. */}
+        <g data-testid="canvas-origin-axes" pointerEvents="none">
+          <line
+            data-testid="canvas-origin-axis-x"
+            x1={axisOverlay?.originX?.start.x ?? -EMPTY_ORIGIN_AXIS_EXTENT_PX * pxNow} y1={0}
+            x2={axisOverlay?.originX?.end.x ?? EMPTY_ORIGIN_AXIS_EXTENT_PX * pxNow} y2={0}
+            stroke={palette.axisX} strokeWidth={viewBox.w * 0.001}
+          />
+          <line
+            data-testid="canvas-origin-axis-y"
+            x1={0} y1={axisOverlay?.originY ? -axisOverlay.originY.start.y : EMPTY_ORIGIN_AXIS_EXTENT_PX * pxNow}
+            x2={0} y2={axisOverlay?.originY ? -axisOverlay.originY.end.y : -EMPTY_ORIGIN_AXIS_EXTENT_PX * pxNow}
+            stroke={palette.axisY} strokeWidth={viewBox.w * 0.001}
+          />
+        </g>
 
         {/* Y-axis flipped: in engineering, Y is up. We use SVG transform to flip. */}
         <g transform="scale(1, -1)">
@@ -888,7 +887,7 @@ export default function Canvas({ store, showGrid, showAxes, osnap, osnapLabels =
                   opacity={0.9}
                 />
               ))}
-              {axisOverlay.plastic.map(axis => (
+              {showNeutralAxes && axisOverlay.plastic.map(axis => (
                 <line
                   key={axis.id}
                   data-testid={`axis-${axis.id}`}
@@ -902,6 +901,7 @@ export default function Canvas({ store, showGrid, showAxes, osnap, osnapLabels =
                 />
               ))}
               {axisOverlay.principal.map(axis => {
+                if (axisOverlay.principalAreElastic && !showNeutralAxes) return null;
                 const isU = axis.id.endsWith('-u');
                 return (
                   <line
@@ -921,7 +921,7 @@ export default function Canvas({ store, showGrid, showAxes, osnap, osnapLabels =
                   />
                 );
               })}
-              {axisOverlay.elastic.map(axis => (
+              {showNeutralAxes && axisOverlay.elastic.map(axis => (
                 <line
                   key={axis.id}
                   data-testid={`axis-${axis.id}`}
@@ -938,7 +938,7 @@ export default function Canvas({ store, showGrid, showAxes, osnap, osnapLabels =
           )}
 
           {/* Centroid marker */}
-          {showAxes && store.properties && store.properties.area > 0 && (
+          {store.properties && store.properties.area > 0 && (
             <CentroidMarker
               cx={store.properties.centroidX}
               cy={store.properties.centroidY}
@@ -993,7 +993,9 @@ export default function Canvas({ store, showGrid, showAxes, osnap, osnapLabels =
         </g>
 
         {/* Upright labels at the positive ends of the finite centroidal and principal axes. */}
-        {axisOverlay?.labels.map(label => {
+        {axisOverlay?.labels.filter(label =>
+          !hideElasticReferenceLabels || label.id === 'x' || label.id === 'y',
+        ).map(label => {
           const color = label.id === 'x' || label.id === 'y'
             ? palette.centroid
             : label.id === 'u' ? palette.principal1 : palette.principal2;

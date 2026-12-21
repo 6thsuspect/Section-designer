@@ -33,9 +33,9 @@ async function main() {
   await act(async () => root.render(<Home />));
   await act(async () => new Promise(resolve => setTimeout(resolve, 15)));
 
-  const axesToggle = document.querySelector<HTMLButtonElement>('[aria-label="Toggle all canvas axes"]')!;
+  const axesToggle = document.querySelector<HTMLButtonElement>('[aria-label="Toggle plastic and elastic neutral axes"]')!;
   const svg = document.querySelector<SVGSVGElement>('svg.w-full.h-full')!;
-  assert.ok(axesToggle, 'toolbar should expose the all-axes toggle');
+  assert.ok(axesToggle, 'toolbar should expose the neutral-axis toggle');
   assert.equal(axesToggle.getAttribute('aria-pressed'), 'true');
   assert.ok(svg.querySelector('[data-testid="canvas-origin-axes"]'));
   const emptyXAxis = svg.querySelector<SVGLineElement>('[data-testid="canvas-origin-axis-x"]')!;
@@ -44,7 +44,7 @@ async function main() {
 
   await act(async () => axesToggle.click());
   assert.equal(axesToggle.getAttribute('aria-pressed'), 'false');
-  assert.equal(svg.querySelector('[data-testid="canvas-origin-axes"]'), null);
+  assert.ok(svg.querySelector('[data-testid="canvas-origin-axes"]'), 'neutral-axis toggle leaves global coordinate axes visible');
   await act(async () => axesToggle.click());
 
   const rectangleButton = [...document.querySelectorAll<HTMLButtonElement>('button')]
@@ -138,17 +138,31 @@ async function main() {
   assert.ok(distinctElasticHover?.querySelector('[data-axis-hover-label="Elastic neutral axis reference U"]'));
 
   await act(async () => axesToggle.click());
-  assert.equal(svg.querySelector('[data-testid="canvas-origin-axes"]'), null);
-  assert.equal(svg.querySelector('[data-testid="canvas-analysis-axes"]'), null);
-  assert.equal(svg.querySelector('[data-testid="axis-label-x"]'), null);
-  assert.equal(svg.querySelector('[data-testid="axis-label-u"]'), null);
-  assert.equal(svg.querySelector('[data-testid="centroid-marker"]'), null);
+  assert.ok(svg.querySelector('[data-testid="canvas-origin-axes"]'), 'global coordinate axes remain visible');
+  assert.ok(svg.querySelector('[data-testid="canvas-analysis-axes"]'), 'centroidal axes remain in the analysis overlay');
+  assert.equal(svg.querySelectorAll('[data-axis-kind="centroidal"]').length, 2, 'both centroidal axes remain visible');
+  assert.equal(svg.querySelectorAll('[data-axis-kind="plastic"]').length, 0, 'plastic axes are hidden by the toggle');
+  assert.equal(svg.querySelectorAll('[data-axis-kind="elastic-reference"]').length, 0, 'elastic reference axes are hidden by the toggle');
+  assert.equal(svg.querySelector('[data-testid="axis-label-x"]') !== null, true, 'centroidal X label remains visible');
+  assert.equal(svg.querySelector('[data-testid="axis-label-y"]') !== null, true, 'centroidal Y label remains visible');
+  assert.equal(svg.querySelector('[data-testid="axis-label-u"]'), null, 'hidden elastic references do not leave U/V labels behind');
+  assert.ok(svg.querySelector('[data-testid="centroid-marker"]'), 'the centroid marker remains visible');
+  assert.equal(svg.querySelector('[data-testid="axis-line-hover"]'), null, 'hidden neutral axes cannot be hovered');
+  assert.ok(document.querySelector('[data-testid="axis-legend"]'), 'axis legend remains visible');
+
+  const centroidAfterToggle = svg.querySelector<SVGCircleElement>('[data-testid="centroid-marker"] circle')!;
+  await dispatchHover(Number(centroidAfterToggle.getAttribute('cx')), Number(centroidAfterToggle.getAttribute('cy')));
+  assert.ok(svg.querySelector('[data-testid="cg-dimensions"]'), 'centroid hover continues while neutral axes are hidden');
   assert.equal(svg.querySelector('[data-testid="axis-line-hover"]'), null);
-  assert.equal(document.querySelector('[data-testid="axis-legend"]'), null);
+
+  await act(async () => axesToggle.click());
+  assert.equal(svg.querySelectorAll('[data-axis-kind="centroidal"]').length, 2, 'centroidal axes stay visible when neutral axes are restored');
+  assert.equal(svg.querySelectorAll('[data-axis-kind="plastic"]').length, 2, 'plastic axes return when toggled on');
+  assert.equal(svg.querySelectorAll('[data-axis-kind="elastic-reference"]').length, 2, 'elastic references return when toggled on');
 
   await act(async () => root.unmount());
   dom.window.close();
-  console.log('Canvas axis UI checks passed: overlays, line/centroid hover, legend, and all-axes toggle.');
+  console.log('Canvas axis UI checks passed: axis overlays, hover, neutral-axis toggle, and persistent centroidal axes.');
 }
 
 main().catch(error => {

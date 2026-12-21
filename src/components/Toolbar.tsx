@@ -19,8 +19,9 @@ interface ToolbarProps {
   onImportFile: () => void;
   showGrid: boolean;
   onToggleGrid: () => void;
-  showAxes: boolean;
-  onToggleAxes: () => void;
+  /** Toggle plastic/elastic neutral axes; centroidal axes remain visible. */
+  showNeutralAxes: boolean;
+  onToggleNeutralAxes: () => void;
   osnap: boolean;
   onToggleOsnap: () => void;
   /** OSNAP Dimensions / Labels (independent of OSNAP). */
@@ -38,7 +39,7 @@ interface ToolbarProps {
 export default function Toolbar({ 
   store, onSave, onLoad, cadEnabled = false, onToggleCad,
   onExportJSON, onExportCSV, onExportPDF, onExportDetailedPDF, onExportDXF, onExportMCT, onExportExcel, onImportFile,
-  showGrid, onToggleGrid, showAxes, onToggleAxes, osnap, onToggleOsnap, osnapLabels, onToggleOsnapLabels, onFitView, onOpenSettings, onOpenAbout, hasSection, hasGeometry,
+  showGrid, onToggleGrid, showNeutralAxes, onToggleNeutralAxes, osnap, onToggleOsnap, osnapLabels, onToggleOsnapLabels, onFitView, onOpenSettings, onOpenAbout, hasSection, hasGeometry,
   theme, onToggleTheme 
 }: ToolbarProps) {
   const [logoOk, setLogoOk] = useState(true);
@@ -99,18 +100,18 @@ export default function Toolbar({
         {showGrid ? 'Grid ✓' : 'Grid'}
       </button>
       <button
-        className={`btn text-xs ${showAxes ? 'btn-primary' : 'btn-ghost'}`}
-        onClick={onToggleAxes}
-        title={showAxes
-          ? 'Canvas axes ON — click to hide the origin, centroidal, plastic neutral and elastic neutral axes'
-          : 'Canvas axes OFF — click to show the origin, centroidal, plastic neutral and elastic neutral axes'}
-        aria-pressed={showAxes}
-        aria-label="Toggle all canvas axes"
+        className={`btn text-xs ${showNeutralAxes ? 'btn-primary' : 'btn-ghost'}`}
+        onClick={onToggleNeutralAxes}
+        title={showNeutralAxes
+          ? 'Plastic and elastic neutral axes ON — click to hide them; centroidal axes remain visible'
+          : 'Plastic and elastic neutral axes OFF — click to show them; centroidal axes remain visible'}
+        aria-pressed={showNeutralAxes}
+        aria-label="Toggle plastic and elastic neutral axes"
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <path d="M3 12h18M12 3v18"/><circle cx="12" cy="12" r="4"/>
         </svg>
-        Axes {showAxes ? '✓' : 'Off'}
+        Neutral {showNeutralAxes ? '✓' : 'Off'}
       </button>
       <button
         className={`btn text-xs ${osnap ? 'btn-primary' : 'btn-ghost'}`}

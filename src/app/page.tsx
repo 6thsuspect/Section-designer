@@ -45,7 +45,7 @@ const BOTTOM_MIN = 120, BOTTOM_MAX_RATIO = 0.6;
 export default function Home() {
   const store = useStore();
   const [showGrid, setShowGrid] = useState(true);
-  const [showAxes, setShowAxes] = useState(true);
+  const [showNeutralAxes, setShowNeutralAxes] = useState(true);
   // AutoCAD-style Object Snap (F3). Persisted as a user preference.
   const [osnap, setOsnapState] = useState(true);
   useEffect(() => {
@@ -525,8 +525,8 @@ export default function Home() {
         onImportFile={() => setShowImport(true)}
         showGrid={showGrid}
         onToggleGrid={() => setShowGrid(!showGrid)}
-        showAxes={showAxes}
-        onToggleAxes={() => setShowAxes(visible => !visible)}
+        showNeutralAxes={showNeutralAxes}
+        onToggleNeutralAxes={() => setShowNeutralAxes(visible => !visible)}
         osnap={osnap}
         onToggleOsnap={() => setOsnap(o => !o)}
         osnapLabels={osnapLabels}
@@ -592,7 +592,7 @@ export default function Home() {
             <Canvas
               store={store}
               showGrid={showGrid}
-              showAxes={showAxes}
+              showNeutralAxes={showNeutralAxes}
               osnap={osnap}
               osnapLabels={osnapLabels}
               viewBox={viewBox}
