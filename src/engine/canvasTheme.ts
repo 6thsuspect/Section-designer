@@ -43,6 +43,10 @@ export interface CanvasPalette extends CanvasCustomColors {
   centroid: string;
   principal1: string;
   principal2: string;
+  /** Plastic neutral-axis overlay. */
+  plasticAxis: string;
+  /** Elastic neutral-axis overlay. */
+  elasticAxis: string;
   snap: string;
   /** Object-snap tracking / perpendicular guide lines. */
   guide: string;
@@ -82,6 +86,8 @@ const PRESETS: Record<PresetId, PaletteBase> = {
     centroid: '#fbbf24',
     principal1: '#f59e0b',
     principal2: '#f97316',
+    plasticAxis: '#c084fc',
+    elasticAxis: '#22d3ee',
     snap: '#facc15',
     guide: '#e879f9',
     overlayBg: 'rgba(15,23,42,0.85)',
@@ -105,6 +111,8 @@ const PRESETS: Record<PresetId, PaletteBase> = {
     centroid: '#b45309',
     principal1: '#d97706',
     principal2: '#ea580c',
+    plasticAxis: '#7c3aed',
+    elasticAxis: '#0891b2',
     snap: '#ea580c',
     guide: '#a21caf',
     overlayBg: 'rgba(255,255,255,0.9)',
@@ -130,6 +138,8 @@ const PRESETS: Record<PresetId, PaletteBase> = {
     centroid: '#1f2937',
     principal1: '#7c2d12',
     principal2: '#9a3412',
+    plasticAxis: '#6d28d9',
+    elasticAxis: '#0e7490',
     snap: '#c2410c',
     guide: '#7e22ce',
     overlayBg: 'rgba(240,238,232,0.92)',

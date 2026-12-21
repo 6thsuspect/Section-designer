@@ -3,6 +3,7 @@ import { cadRegion, synchronizeCadRegion } from '@/engine/cadRegion';
 import { cadPathPoints } from '@/engine/cadPath';
 import React, { useRef, useState, useCallback, useEffect, useMemo } from 'react';
 import { visibleViewportBounds } from '@/engine/viewport';
+import { clipInfiniteLine, extendAxisThroughPoints, zeroFieldAxisThroughPoints, type AxisBounds, type AxisSegment } from '@/engine/axisGeometry';
 import { draftInRect, dimensionGeometry, drawingEntityPoints, clipCadConstruction } from '@/engine/cad';
 import CadDimension from './CadDimension';
 import type { CadApi } from './CadCommands';
@@ -26,7 +27,7 @@ const GUIDE_ALIGN_PX = 8;
 const GUIDE_PERP_PX = 220;
 /** How close the cursor must be to the selected object to show hover guides (px). */
 const GUIDE_HOVER_APERTURE_PX = 14;
-/** Hover aperture around the CG marker that reveals the CG dimensions (px). */
+/** Screen-space hover tolerance for the centroid marker and analysis-axis lines. */
 const CG_HOVER_PX = 12;
 
 import { computeCgDimensions, isNearCg, type CgDimensions } from '@/engine/cgDimensions';
@@ -39,6 +40,8 @@ interface Props {
   store: StoreState;
   cad?: CadApi;
   showGrid: boolean;
+  /** Show/hide plastic and elastic neutral axes; centroidal axes remain visible. */
+  showNeutralAxes: boolean;
   /** Object Snap enabled (OSNAP / F3). */
   osnap: boolean;
   /** Show OSNAP dimensions / labels (independent of snapping). Default true. */
@@ -51,15 +54,88 @@ interface Props {
 }
 
 const GRID_SIZES = [10, 25, 50, 100, 250, 500, 1000];
+// A small screen-space margin keeps endpoints just clear of the section edge.
+const AXIS_EDGE_MARGIN_PX = 8;
+// Preserve usable global coordinate axes when there is no section to bound them.
+const EMPTY_ORIGIN_AXIS_EXTENT_PX = 1000;
+
+type OverlayAxisLine = { id: string; segment: AxisSegment };
+type AxisLabel = { id: 'x' | 'y' | 'u' | 'v'; position: Point };
+type HoverableAxis = {
+  id: string;
+  label: string;
+  kind: 'plastic' | 'elastic';
+  segment: AxisSegment;
+};
+type AxisLineHover = {
+  point: Point;
+  primary: HoverableAxis;
+  coincidentAxes: HoverableAxis[];
+};
+
+type AnalysisAxisOverlay = {
+  originX: AxisSegment | null;
+  originY: AxisSegment | null;
+  centroidal: OverlayAxisLine[];
+  plastic: OverlayAxisLine[];
+  principal: OverlayAxisLine[];
+  elastic: OverlayAxisLine[];
+  principalAreElastic: boolean;
+  labels: AxisLabel[];
+  centroidDetail: string;
+  plasticDetail: string;
+  principalDetail: string;
+  elasticDetail: string;
+};
 
 function getGridSize(viewW: number): number {
   const target = viewW / 10;
   return GRID_SIZES.find(s => s >= target) ?? 1000;
 }
 
+function formatAxisCoordinate(value: number): string {
+  if (!Number.isFinite(value)) return '—';
+  return Math.abs(value) < 0.005 ? '0.00' : value.toFixed(2);
+}
+
+/** Find the point on a finite segment nearest to an arbitrary reference point. */
+function closestPointOnSegment(point: Point, segment: AxisSegment): Point {
+  const dx = segment.end.x - segment.start.x;
+  const dy = segment.end.y - segment.start.y;
+  const lengthSquared = dx * dx + dy * dy;
+  if (lengthSquared === 0) return { ...segment.start };
+  const t = Math.max(0, Math.min(1, ((point.x - segment.start.x) * dx + (point.y - segment.start.y) * dy) / lengthSquared));
+  return { x: segment.start.x + t * dx, y: segment.start.y + t * dy };
+}
+
+/** Place an axis label near the positive end of the visible finite segment. */
+function positiveAxisLabelPoint(
+  segment: AxisSegment,
+  origin: Point,
+  direction: Point,
+  bounds: AxisBounds,
+  unitsPerPixel: number,
+): Point | null {
+  const length = Math.hypot(direction.x, direction.y);
+  if (!length) return null;
+  const unit = { x: direction.x / length, y: direction.y / length };
+  const visibleSegment = clipInfiniteLine(origin, unit, bounds);
+  if (!visibleSegment) return null;
+  const project = (point: Point) => (point.x - origin.x) * unit.x + (point.y - origin.y) * unit.y;
+  const segmentRange = [project(segment.start), project(segment.end)].sort((a, b) => a - b);
+  const visibleRange = [project(visibleSegment.start), project(visibleSegment.end)].sort((a, b) => a - b);
+  const low = Math.max(segmentRange[0], visibleRange[0]);
+  const high = Math.min(segmentRange[1], visibleRange[1]);
+  if (high < low) return null;
+
+  const inset = Math.min(unitsPerPixel * 18, (high - low) * 0.08);
+  const along = high - inset;
+  return { x: origin.x + unit.x * along, y: origin.y + unit.y * along };
+}
+
 type SelectionRect = { x0: number; y0: number; x1: number; y1: number; mode: 'window' | 'crossing'; additive: boolean } | null;
 
-export default function Canvas({ store, showGrid, osnap, osnapLabels = true, viewBox, setViewBox, dimensionFontScale, palette: paletteProp, cad }: Props) {
+export default function Canvas({ store, showGrid, showNeutralAxes, osnap, osnapLabels = true, viewBox, setViewBox, dimensionFontScale, palette: paletteProp, cad }: Props) {
   const palette = paletteProp ?? DEFAULT_PALETTE;
   const svgRef = useRef<SVGSVGElement>(null);
   const draftDrag = useRef<{ id: string; start: Point; delta: Point } | null>(null);
@@ -431,21 +507,181 @@ export default function Canvas({ store, showGrid, osnap, osnapLabels = true, vie
 
   const gridSize = cad?.spacing ?? getGridSize(viewBox.w);
   const visibleBounds = visibleViewportBounds(viewBox, svgSize.w, svgSize.h);
-
-  // World units per screen pixel for the current zoom (derived from viewBox +
-  // element size, so overlays track wheel zoom / pan without a mouse move).
+  // World units per screen pixel for the current zoom.
   const pxNow = svgSize.w > 0 && svgSize.h > 0
     ? 1 / Math.min(svgSize.w / viewBox.w, svgSize.h / viewBox.h)
     : 1;
-  const cgPoint = store.properties && store.properties.area > 0
+  const axisOverlay = useMemo<AnalysisAxisOverlay | null>(() => {
+    const props = store.properties;
+    if (!props || props.area <= 0) return null;
+
+    // The SVG viewBox is Y-down, while the drawing uses engineering Y-up.
+    const viewport = visibleViewportBounds(viewBox, svgSize.w, svgSize.h);
+    const bounds: AxisBounds = {
+      xMin: viewport.x,
+      xMax: viewport.x + viewport.w,
+      yMin: -viewport.y - viewport.h,
+      yMax: -viewport.y,
+    };
+    const center = { x: props.centroidX, y: props.centroidY };
+    const sectionPoints = store.project.components
+      .filter(component => component.visible)
+      .flatMap(component => computeComponentProps(component).outline);
+    if (sectionPoints.length === 0) return null;
+
+    // Keep analysis axes close to the section: add only a small screen-space
+    // margin beyond each extreme projected point.
+    const extension = AXIS_EDGE_MARGIN_PX * pxNow;
+    const originX = extendAxisThroughPoints({ x: 0, y: 0 }, { x: 1, y: 0 }, sectionPoints, extension);
+    const originY = extendAxisThroughPoints({ x: 0, y: 0 }, { x: 0, y: 1 }, sectionPoints, extension);
+    const makeAxis = (id: string, point: Point, direction: Point): OverlayAxisLine | null => {
+      const segment = extendAxisThroughPoints(point, direction, sectionPoints, extension);
+      return segment ? { id, segment } : null;
+    };
+    const centroidalX = makeAxis('centroidal-x', center, { x: 1, y: 0 });
+    const centroidalY = makeAxis('centroidal-y', center, { x: 0, y: 1 });
+    const centroidal = [centroidalX, centroidalY].filter((axis): axis is OverlayAxisLine => axis !== null);
+    const plasticX = makeAxis('plastic-x', { x: center.x, y: center.y + props.zP }, { x: 1, y: 0 });
+    const plasticY = makeAxis('plastic-y', { x: center.x + props.yP, y: center.y }, { x: 0, y: 1 });
+    const plastic = [plasticX, plasticY].filter((axis): axis is OverlayAxisLine => axis !== null);
+
+    const alpha = props.principalAngle * Math.PI / 180;
+    const directionU = { x: Math.cos(alpha), y: Math.sin(alpha) };
+    const directionV = { x: -Math.sin(alpha), y: Math.cos(alpha) };
+    const principalU = makeAxis('principal-u', center, directionU);
+    const principalV = makeAxis('principal-v', center, directionV);
+    const principal = [principalU, principalV].filter((axis): axis is OverlayAxisLine => axis !== null);
+
+    const loads = store.project.loads;
+    const hasBendingLoad = !!loads && (Math.abs(loads.Mx) > 1e-12 || Math.abs(loads.My) > 1e-12);
+    const hasAxialLoad = !!loads && Math.abs(loads.P) > 1e-12;
+    const principalAreElastic = !hasBendingLoad && !hasAxialLoad;
+    const elastic: OverlayAxisLine[] = [];
+    let elasticDetail: string;
+
+    if (hasBendingLoad && store.stressResult) {
+      const stressResult = store.stressResult;
+      const segment = zeroFieldAxisThroughPoints(
+        (x, y) => stressResult.stressAt(x, y),
+        center,
+        sectionPoints,
+        extension,
+      );
+      if (segment) {
+        elastic.push({ id: 'elastic-loaded', segment });
+        const angle = Math.atan2(segment.end.y - segment.start.y, segment.end.x - segment.start.x) * 180 / Math.PI;
+        const normalizedAngle = ((angle % 180) + 180) % 180;
+        elasticDetail = `Load case · ${formatAxisCoordinate(normalizedAngle)}°`;
+      } else {
+        elasticDetail = 'No elastic neutral axis for this load case';
+      }
+    } else if (hasBendingLoad) {
+      elasticDetail = 'Elastic neutral axis is being recalculated';
+    } else if (hasAxialLoad) {
+      // Uniform axial stress has no zero-stress line unless bending is present.
+      elasticDetail = 'No neutral axis under axial-only load';
+    } else {
+      // With no applied load, U/V principal directions are the elastic
+      // neutral-axis references for pure bending about either principal axis.
+      elasticDetail = `Pure-bending reference · U/V directions · α ${formatAxisCoordinate(props.principalAngle)}°`;
+    }
+
+    const makeLabel = (
+      id: AxisLabel['id'],
+      axis: OverlayAxisLine | null,
+      direction: Point,
+      offsetDirection: Point,
+    ): AxisLabel | null => {
+      if (!axis) return null;
+      const point = positiveAxisLabelPoint(axis.segment, center, direction, bounds, pxNow);
+      if (!point) return null;
+      const offset = pxNow * 12;
+      return {
+        id,
+        position: {
+          x: point.x + offsetDirection.x * offset,
+          y: point.y + offsetDirection.y * offset,
+        },
+      };
+    };
+    const labels = [
+      makeLabel('x', centroidalX, { x: 1, y: 0 }, { x: 0, y: 1 }),
+      makeLabel('y', centroidalY, { x: 0, y: 1 }, { x: -1, y: 0 }),
+      makeLabel('u', principalU, directionU, { x: -directionV.x, y: -directionV.y }),
+      makeLabel('v', principalV, directionV, directionU),
+    ].filter((label): label is AxisLabel => label !== null);
+
+    return {
+      originX,
+      originY,
+      centroidal,
+      plastic,
+      principal,
+      elastic,
+      principalAreElastic,
+      labels,
+      centroidDetail: `x̄ ${formatAxisCoordinate(center.x)} · ȳ ${formatAxisCoordinate(center.y)}`,
+      plasticDetail: `x ${formatAxisCoordinate(center.x + props.yP)} · y ${formatAxisCoordinate(center.y + props.zP)}`,
+      principalDetail: `α ${formatAxisCoordinate(props.principalAngle)}°`,
+      elasticDetail,
+    };
+  }, [store.properties, store.project.components, store.project.loads, store.stressResult, viewBox, svgSize, pxNow]);
+  const hideElasticReferenceLabels = !showNeutralAxes && !!axisOverlay?.principalAreElastic;
+  const cgPoint = useMemo<Point | null>(() => store.properties && store.properties.area > 0
     ? { x: store.properties.centroidX, y: store.properties.centroidY }
-    : null;
+    : null, [store.properties]);
+  const hoverAperture = Math.max(CG_HOVER_PX * pxNow, viewBox.w * 0.015 * 1.2);
   const cgHover = !!cgPoint && pointerInside && !dragId && !isPanning && !selRect
-    && isNearCg(mouseWorld, cgPoint, Math.max(CG_HOVER_PX * pxNow, viewBox.w * 0.015 * 1.2));
+    && isNearCg(mouseWorld, cgPoint, hoverAperture);
   const cgDims = useMemo<CgDimensions | null>(
     () => (cgHover && cgPoint ? computeCgDimensions(store.project.components, cgPoint) : null),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- cgPoint is derived from properties
-    [cgHover, store.project.components, store.properties],
+    [cgHover, cgPoint, store.project.components],
+  );
+  const axisLineHover = useMemo<AxisLineHover | null>(() => {
+    if (!showNeutralAxes || !axisOverlay || !pointerInside || dragId || isPanning || selRect || cgHover) return null;
+    const plasticAxes: HoverableAxis[] = axisOverlay.plastic.map(axis => ({
+      id: axis.id,
+      label: `Plastic neutral axis ${axis.id.endsWith('-x') ? 'X' : 'Y'}`,
+      kind: 'plastic',
+      segment: axis.segment,
+    }));
+    const elasticAxes: HoverableAxis[] = axisOverlay.principalAreElastic
+      ? axisOverlay.principal.map(axis => ({
+          id: axis.id,
+          label: `Elastic neutral axis reference ${axis.id.endsWith('-u') ? 'U' : 'V'}`,
+          kind: 'elastic',
+          segment: axis.segment,
+        }))
+      : axisOverlay.elastic.map(axis => ({
+          id: axis.id,
+          label: 'Elastic neutral axis',
+          kind: 'elastic',
+          segment: axis.segment,
+        }));
+    const candidates = [...plasticAxes, ...elasticAxes].map(axis => {
+      const point = closestPointOnSegment(mouseWorld, axis.segment);
+      return { axis, point, distance: Math.hypot(mouseWorld.x - point.x, mouseWorld.y - point.y) };
+    });
+    let nearest: (typeof candidates)[number] | null = null;
+    for (const candidate of candidates) {
+      if (candidate.distance < (nearest?.distance ?? Infinity)) nearest = candidate;
+    }
+    if (!nearest || nearest.distance > hoverAperture) return null;
+
+    const nearestPoint = nearest.point;
+    const coincidenceTolerance = Math.max(pxNow * 0.25, 1e-9);
+    const coincidentAxes = candidates
+      .filter(candidate => Math.hypot(candidate.point.x - nearestPoint.x, candidate.point.y - nearestPoint.y) <= coincidenceTolerance)
+      .map(candidate => candidate.axis);
+    return { point: nearestPoint, primary: nearest.axis, coincidentAxes };
+  }, [showNeutralAxes, axisOverlay, pointerInside, dragId, isPanning, selRect, cgHover, mouseWorld, hoverAperture, pxNow]);
+  const axisHoverX = axisLineHover?.point.x;
+  const axisHoverY = axisLineHover?.point.y;
+  const axisLineDimensions = useMemo<CgDimensions | null>(
+    () => axisHoverX === undefined || axisHoverY === undefined
+      ? null
+      : computeCgDimensions(store.project.components, { x: axisHoverX, y: axisHoverY }),
+    [axisHoverX, axisHoverY, store.project.components],
   );
 
   // Guides shown now: drag guides while dragging, otherwise hover guides for
@@ -537,9 +773,21 @@ export default function Canvas({ store, showGrid, osnap, osnapLabels = true, vie
           </>
         )}
 
-        {/* Axes */}
-        <line x1={visibleBounds.x} y1={0} x2={visibleBounds.x + visibleBounds.w} y2={0} stroke={palette.axisX} strokeWidth={viewBox.w * 0.001} />
-        <line x1={0} y1={visibleBounds.y} x2={0} y2={visibleBounds.y + visibleBounds.h} stroke={palette.axisY} strokeWidth={viewBox.w * 0.001} />
+        {/* Global coordinate axes remain visible when neutral-axis overlays are toggled. */}
+        <g data-testid="canvas-origin-axes" pointerEvents="none">
+          <line
+            data-testid="canvas-origin-axis-x"
+            x1={axisOverlay?.originX?.start.x ?? -EMPTY_ORIGIN_AXIS_EXTENT_PX * pxNow} y1={0}
+            x2={axisOverlay?.originX?.end.x ?? EMPTY_ORIGIN_AXIS_EXTENT_PX * pxNow} y2={0}
+            stroke={palette.axisX} strokeWidth={viewBox.w * 0.001}
+          />
+          <line
+            data-testid="canvas-origin-axis-y"
+            x1={0} y1={axisOverlay?.originY ? -axisOverlay.originY.start.y : EMPTY_ORIGIN_AXIS_EXTENT_PX * pxNow}
+            x2={0} y2={axisOverlay?.originY ? -axisOverlay.originY.end.y : -EMPTY_ORIGIN_AXIS_EXTENT_PX * pxNow}
+            stroke={palette.axisY} strokeWidth={viewBox.w * 0.001}
+          />
+        </g>
 
         {/* Y-axis flipped: in engineering, Y is up. We use SVG transform to flip. */}
         <g transform="scale(1, -1)">
@@ -623,6 +871,72 @@ export default function Canvas({ store, showGrid, osnap, osnapLabels = true, vie
             }),
           )}
 
+          {/* Section-analysis axes: centroidal, equal-area plastic, and elastic NA. */}
+          {axisOverlay && (
+            <g data-testid="canvas-analysis-axes" pointerEvents="none">
+              {axisOverlay.centroidal.map(axis => (
+                <line
+                  key={axis.id}
+                  data-testid={`axis-${axis.id}`}
+                  data-axis-kind="centroidal"
+                  x1={axis.segment.start.x} y1={axis.segment.start.y}
+                  x2={axis.segment.end.x} y2={axis.segment.end.y}
+                  stroke={palette.centroid}
+                  strokeWidth={pxNow * 1.5}
+                  strokeDasharray={`${pxNow * 5} ${pxNow * 3}`}
+                  opacity={0.9}
+                />
+              ))}
+              {showNeutralAxes && axisOverlay.plastic.map(axis => (
+                <line
+                  key={axis.id}
+                  data-testid={`axis-${axis.id}`}
+                  data-axis-kind="plastic"
+                  x1={axis.segment.start.x} y1={axis.segment.start.y}
+                  x2={axis.segment.end.x} y2={axis.segment.end.y}
+                  stroke={palette.plasticAxis}
+                  strokeWidth={pxNow * 2}
+                  strokeDasharray={`${pxNow * 8} ${pxNow * 3} ${pxNow * 2} ${pxNow * 3}`}
+                  opacity={0.95}
+                />
+              ))}
+              {axisOverlay.principal.map(axis => {
+                if (axisOverlay.principalAreElastic && !showNeutralAxes) return null;
+                const isU = axis.id.endsWith('-u');
+                return (
+                  <line
+                    key={axis.id}
+                    data-testid={`axis-${axis.id}`}
+                    data-axis-kind={axisOverlay.principalAreElastic ? 'elastic-reference' : 'principal'}
+                    x1={axis.segment.start.x} y1={axis.segment.start.y}
+                    x2={axis.segment.end.x} y2={axis.segment.end.y}
+                    stroke={axisOverlay.principalAreElastic
+                      ? palette.elasticAxis
+                      : isU ? palette.principal1 : palette.principal2}
+                    strokeWidth={pxNow * 2}
+                    strokeDasharray={axisOverlay.principalAreElastic
+                      ? `${pxNow * 2} ${pxNow * 2}`
+                      : `${pxNow * 6} ${pxNow * 3}`}
+                    opacity={0.95}
+                  />
+                );
+              })}
+              {showNeutralAxes && axisOverlay.elastic.map(axis => (
+                <line
+                  key={axis.id}
+                  data-testid={`axis-${axis.id}`}
+                  data-axis-kind="elastic"
+                  x1={axis.segment.start.x} y1={axis.segment.start.y}
+                  x2={axis.segment.end.x} y2={axis.segment.end.y}
+                  stroke={palette.elasticAxis}
+                  strokeWidth={pxNow * 2.2}
+                  strokeDasharray={axis.id === 'elastic-loaded' ? undefined : `${pxNow * 2} ${pxNow * 2}`}
+                  opacity={0.95}
+                />
+              ))}
+            </g>
+          )}
+
           {/* Centroid marker */}
           {store.properties && store.properties.area > 0 && (
             <CentroidMarker
@@ -630,15 +944,43 @@ export default function Canvas({ store, showGrid, osnap, osnapLabels = true, vie
               cy={store.properties.centroidY}
               size={viewBox.w * 0.015}
               principalAngle={store.properties.principalAngle}
-              showPrincipal={Math.abs(store.properties.Ixy) > 0.01}
+              showPrincipal={false}
               axisLen={viewBox.w * 0.12}
               strokeWidth={viewBox.w * 0.002}
               palette={palette}
             />
           )}
-          {/* CG → extreme-edge dimensions (hover the CG marker) */}
+          {/* Centroid hover remains point-based; analysis-axis hover is handled along each line. */}
           {cgDims && (
-            <CgDimensionLayer dims={cgDims} px={pxNow} lineColor={palette.centroid} halo={palette.background} units={store.project.units} />
+            <ReferencePointDimensionLayer
+              dims={cgDims}
+              px={pxNow}
+              lineColor={palette.centroid}
+              halo={palette.background}
+              units={store.project.units}
+              testId="cg-dimensions"
+            />
+          )}
+          {axisLineDimensions && axisLineHover && (
+            <g
+              data-testid="axis-line-hover"
+              data-axis-id={axisLineHover.primary.id}
+              data-axis-kind={axisLineHover.primary.kind}
+              data-axis-ids={axisLineHover.coincidentAxes.map(axis => axis.id).join(' · ')}
+              data-axis-labels={axisLineHover.coincidentAxes.map(axis => axis.label).join(' · ')}
+              aria-label={`Axis dimensions: ${axisLineHover.coincidentAxes.map(axis => axis.label).join(', ')}`}
+              pointerEvents="none"
+            >
+              <ReferencePointDimensionLayer
+                dims={axisLineDimensions}
+                px={pxNow}
+                lineColor={axisLineHover.primary.kind === 'plastic' ? palette.plasticAxis : palette.elasticAxis}
+                halo={palette.background}
+                units={store.project.units}
+                testId="axis-line-dimensions"
+                labelLines={axisLineHover.coincidentAxes.map(axis => axis.label)}
+              />
+            </g>
           )}
           {/* Dynamic object-snap guide lines */}
           {activeGuides && activeGuides.guides.length > 0 && (
@@ -649,6 +991,37 @@ export default function Canvas({ store, showGrid, osnap, osnapLabels = true, vie
             <SnapMarker snap={snap} size={SNAP_APERTURE_PX * 0.8 * snap.px} color={palette.snap} />
           )}
         </g>
+
+        {/* Upright labels at the positive ends of the finite centroidal and principal axes. */}
+        {axisOverlay?.labels.filter(label =>
+          !hideElasticReferenceLabels || label.id === 'x' || label.id === 'y',
+        ).map(label => {
+          const color = label.id === 'x' || label.id === 'y'
+            ? palette.centroid
+            : label.id === 'u' ? palette.principal1 : palette.principal2;
+          return (
+            <text
+              key={label.id}
+              data-testid={`axis-label-${label.id}`}
+              aria-label={`${label.id.toUpperCase()} axis`}
+              x={label.position.x}
+              y={-label.position.y}
+              fill={color}
+              stroke={palette.background}
+              strokeWidth={pxNow * 3}
+              paintOrder="stroke"
+              strokeLinejoin="round"
+              fontSize={pxNow * 14}
+              fontFamily="Inter, sans-serif"
+              fontWeight={700}
+              textAnchor="middle"
+              dominantBaseline="middle"
+              pointerEvents="none"
+            >
+              {label.id.toUpperCase()}
+            </text>
+          );
+        })}
 
         {/* Snap label + snapped-point coordinates (outside the Y flip so text is upright).
             Hidden by the OSNAP Dimensions/Labels toggle; snapping itself is unaffected. */}
@@ -708,6 +1081,8 @@ export default function Canvas({ store, showGrid, osnap, osnapLabels = true, vie
         )}
       </svg>
 
+      {axisOverlay && <AxisLegend overlay={axisOverlay} palette={palette} units={store.project.units} />}
+
       {/* Coordinate display */}
       <div className="absolute bottom-2 left-2 px-2 py-1 rounded text-[10px] font-mono" style={{ background: palette.overlayBg, color: palette.overlayText }}>
         X: {mouseWorld.x.toFixed(1)} &nbsp; Y: {mouseWorld.y.toFixed(1)} &nbsp; {store.project.units}
@@ -722,6 +1097,57 @@ export default function Canvas({ store, showGrid, osnap, osnapLabels = true, vie
           Grid: {gridSize} {store.project.units}
         </div>
       )}
+    </div>
+  );
+}
+
+function AxisLegend({ overlay, palette, units }: {
+  overlay: AnalysisAxisOverlay;
+  palette: CanvasPalette;
+  units: string;
+}) {
+  const hasLoadCase = overlay.elastic.some(axis => axis.id === 'elastic-loaded');
+  return (
+    <div
+      data-testid="axis-legend"
+      aria-label="Canvas axis legend"
+      className="absolute top-12 right-12 z-[5] rounded-md border px-2.5 py-2 text-[10px] shadow-lg"
+      style={{ background: palette.overlayBg, color: palette.overlayText, borderColor: 'var(--border)', maxWidth: 300, pointerEvents: 'none' }}
+    >
+      <div className="mb-1 font-semibold uppercase tracking-wide" style={{ color: palette.overlayText }}>Section axes · {units}</div>
+      <AxisLegendRow title="Centroidal axes X/Y" detail={`${overlay.centroidDetail} ${units}`} color={palette.centroid} pattern="dashed" />
+      {!overlay.principalAreElastic && (
+        <AxisLegendRow title="Principal axes U/V" detail={overlay.principalDetail} color={palette.principal1} pattern="dashed" />
+      )}
+      <AxisLegendRow title="Plastic neutral axis" detail={`${overlay.plasticDetail} ${units} · equal-area`} color={palette.plasticAxis} pattern="dashdot" />
+      <AxisLegendRow
+        title="Elastic neutral axis"
+        detail={overlay.elasticDetail}
+        color={palette.elasticAxis}
+        pattern={hasLoadCase ? 'solid' : 'dotted'}
+      />
+    </div>
+  );
+}
+
+function AxisLegendRow({ title, detail, color, pattern }: {
+  title: string;
+  detail: string;
+  color: string;
+  pattern: 'dashed' | 'dashdot' | 'dotted' | 'solid';
+}) {
+  const swatchStyle: React.CSSProperties = pattern === 'dashdot'
+    ? { backgroundImage: `repeating-linear-gradient(to right, ${color} 0 8px, transparent 8px 11px, ${color} 11px 13px, transparent 13px 16px)` }
+    : pattern === 'solid'
+      ? { background: color }
+      : { borderTop: `2px ${pattern} ${color}` };
+  return (
+    <div className="flex items-start gap-2 py-0.5">
+      <span className="mt-[5px] h-[2px] w-5 shrink-0" style={swatchStyle} />
+      <div className="min-w-0">
+        <div className="font-semibold" style={{ color }}>{title}</div>
+        <div>{detail}</div>
+      </div>
     </div>
   );
 }
@@ -847,7 +1273,7 @@ function CentroidMarker({ cx, cy, size, principalAngle, showPrincipal, axisLen, 
   const sin = Math.sin(rad);
 
   return (
-    <g>
+    <g data-testid="centroid-marker">
       {/* Centroid crosshair */}
       <circle cx={cx} cy={cy} r={size} fill="none" stroke={palette.centroid} strokeWidth={strokeWidth} />
       <line x1={cx - size * 1.5} y1={cy} x2={cx + size * 1.5} y2={cy} stroke={palette.centroid} strokeWidth={strokeWidth * 0.7} />
@@ -1013,16 +1439,18 @@ function GuideLayer({ guides, px, color, halo, units, showLabels = true }: {
 }
 
 /**
- * Horizontal + vertical dimensions from the CG to the extreme left/right/top/
- * bottom edges of the section (drawn inside the Y-flipped group). All sizes
- * are in screen pixels × `px`, so they stay constant under zoom/pan.
+ * Horizontal + vertical dimensions from a hovered reference point to the
+ * extreme section edges (drawn inside the Y-flipped group). All sizes are in
+ * screen pixels × `px`, so they stay constant under zoom/pan.
  */
-function CgDimensionLayer({ dims, px, lineColor, halo, units }: {
+function ReferencePointDimensionLayer({ dims, px, lineColor, halo, units, testId = 'cg-dimensions', labelLines = [] }: {
   dims: CgDimensions;
   px: number;
   lineColor: string;
   halo: string;
   units: string;
+  testId?: string;
+  labelLines?: string[];
 }) {
   const { cg, left, right, top, bottom } = dims;
   const sw = 1 * px;
@@ -1063,8 +1491,8 @@ function CgDimensionLayer({ dims, px, lineColor, halo, units }: {
       : null;
   const minLen = 2 * arrowL;
   return (
-    <g pointerEvents="none" data-testid="cg-dimensions">
-      {/* Extension lines from the extreme edges to the dimension lines through the CG */}
+    <g pointerEvents="none" data-testid={testId}>
+      {/* Extension lines from the section edges to dimension lines through the reference point */}
       {ext(left.point, { x: left.coord, y: cg.y }, 'el')}
       {ext(right.point, { x: right.coord, y: cg.y }, 'er')}
       {ext(top.point, { x: cg.x, y: top.coord }, 'et')}
@@ -1082,8 +1510,28 @@ function CgDimensionLayer({ dims, px, lineColor, halo, units }: {
       {text((right.coord + cg.x) / 2, cg.y + 4 * px, `${fmt(right.distance)}`, 'middle', 'tr')}
       {text(cg.x + 5 * px, (top.coord + cg.y) / 2, `${fmt(top.distance)}`, 'start', 'tt', 'middle')}
       {text(cg.x + 5 * px, (bottom.coord + cg.y) / 2, `${fmt(bottom.distance)}`, 'start', 'tb', 'middle')}
-      {/* Units hint next to the CG */}
+      {/* Units hint beside the hovered reference point */}
       {text(cg.x - 5 * px, cg.y - 6 * px, units, 'end', 'tu', 'hanging')}
+      {labelLines.map((label, index) => (
+        <text
+          key={`reference-label-${index}`}
+          data-axis-hover-label={label}
+          x={cg.x + 7 * px}
+          y={-(cg.y + (13 + index * 12) * px)}
+          transform="scale(1,-1)"
+          fontSize={font}
+          fill={lineColor}
+          stroke={halo}
+          strokeWidth={3 * px}
+          paintOrder="stroke"
+          textAnchor="start"
+          dominantBaseline="hanging"
+          fontFamily="JetBrains Mono, monospace"
+          fontWeight={600}
+        >
+          {label}
+        </text>
+      ))}
     </g>
   );
 }

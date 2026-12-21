@@ -78,6 +78,15 @@ function mkComp(geometry: SectionComponent['geometry'], type: SectionComponent['
   check('rect It (~4.7e8)', Jcalc, Jexact, 0.01);
 }
 
+// ─── Test 1b: Wide rectangle — U follows the major inertia (vertical) ──────
+{
+  const r = computeSectionProperties([mkComp({ width: 300, height: 200 })]).props;
+  checkTrue('wide rect Iy > Ix', r.Iy > r.Ix);
+  check('wide rect α=90°', r.principalAngle, 90, 1e-9, 1e-9);
+  check('wide rect Iu=Imax=Iy', r.Iu, r.Iy);
+  check('wide rect Iv=Imin=Ix', r.Iv, r.Ix);
+}
+
 // ─── Test 2: Symmetric I-section → Iyz≈0, α≈0 ─────────────────────────────
 {
   const g = { flangeWidth: 200, flangeThickness: 15, webHeight: 270, webThickness: 10, bottomFlangeWidth: 200, bottomFlangeThickness: 15 };
@@ -95,6 +104,21 @@ function mkComp(geometry: SectionComponent['geometry'], type: SectionComponent['
   check('I-section area', r.area, A);
   check('I-section Ix', r.Ix, Ix, 1e-9);
   check('I-section centroidY', r.centroidY, 0, 1e-9);
+  check('I-section Wpl,u', r.Wplu, 1_037_250, 1e-9);
+  check('I-section Wpl,v', r.Wplv, 306_750, 1e-9);
+  const thinWeb = computeSectionProperties([mkComp({
+    flangeWidth: 2000,
+    flangeThickness: 15,
+    webHeight: 270,
+    webThickness: 0.1,
+    bottomFlangeWidth: 2000,
+    bottomFlangeThickness: 15,
+  }, 'i-section')]).props;
+  // The wide flanges make Iy > Ix, so U is vertical (90°) and Wpl,u is
+  // measured from the horizontal X-coordinate; V is horizontal.
+  check('thin-web I-section α=90°', thinWeb.principalAngle, 90, 1e-9, 1e-9);
+  check('thin-web I-section Wpl,u about vertical U', thinWeb.Wplu, 2 * 15 * 2000 ** 2 / 4 + 270 * 0.1 ** 2 / 4, 1e-9);
+  check('thin-web I-section Wpl,v about horizontal V', thinWeb.Wplv, 2 * 2000 * 15 * 142.5 + 0.1 * 270 ** 2 / 4, 1e-9);
   checkTrue('I-section Wpl≥W', r.Wplu > r.WuP);
   checkTrue('I-section It>0', r.It > 0, `It=${r.It}`);
 }
@@ -140,6 +164,23 @@ function mkComp(geometry: SectionComponent['geometry'], type: SectionComponent['
   const yPabs = r.centroidX + r.yP;
   const kex = 100 - Math.sqrt(5000); // solve k²−200k+5000=0 → k = 100−√5000... check: 100·25.64−328=2500 ✓
   check('tri yP (abs)', yPabs, 100 - Math.sqrt(100 * 100 - 2 * 2500 + 0) , 1e-3);
+  const rotatedTranslatedTriangle = {
+    ...mkComp({ points: pts }, 'custom-shape'),
+    position: { x: 1000, y: -500 },
+    rotation: 37,
+  };
+  const movedTri = computeSectionProperties([rotatedTranslatedTriangle]).props;
+  check('tri Wpl,u invariant under rigid transform', movedTri.Wplu, r.Wplu, 1e-9);
+  check('tri Wpl,v invariant under rigid transform', movedTri.Wplv, r.Wplv, 1e-9);
+  check('tri uP measured from centroid after transform', movedTri.uP, r.uP, 1e-9);
+  check('tri vP measured from centroid after transform', movedTri.vP, r.vP, 1e-9);
+  const primitiveTriangle = computeSectionProperties([{
+    ...mkComp({ vertices: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 0, y: 100 }] }, 'triangle'),
+    position: { x: 1000, y: -500 },
+    rotation: 37,
+  }]).props;
+  check('rotated triangle Wpl,u', primitiveTriangle.Wplu, r.Wplu, 1e-9);
+  check('rotated triangle Wpl,v', primitiveTriangle.Wplv, r.Wplv, 1e-9);
   checkTrue('tri Wpl,u ≥ Wu+', r.Wplu >= r.WuP);
   checkTrue('tri Wpl,v ≥ Wv+', r.Wplv >= r.WvP);
   checkTrue('tri It>0', r.It > 0);
@@ -151,7 +192,12 @@ function mkComp(geometry: SectionComponent['geometry'], type: SectionComponent['
 
 // ─── Test 4: Rotated rectangle — α must track rotation ────────────────────
 {
-  const comp = { ...mkComp({ width: 100, height: 400 }), rotation: 30, id: 'rot1' };
+  const comp = {
+    ...mkComp({ width: 100, height: 400 }),
+    position: { x: 123, y: -45 },
+    rotation: 30,
+    id: 'rot1',
+  };
   const r = computeSectionProperties([comp]).props;
   // For a 1:4 rectangle, strong axis (Ix=1e... ) is about the long axis
   // Ix = 100·400³/12 = 5.33e8, Iy = 400·100³/12 = 3.33e7 → principal angle ≈ 30° from x-axis? 
@@ -162,6 +208,10 @@ function mkComp(geometry: SectionComponent['geometry'], type: SectionComponent['
   checkTrue('rot-rect α ≈ 30 or 120', Math.abs(Math.abs(r.principalAngle) - 30) < 1e-6 || Math.abs(Math.abs(r.principalAngle) - 120) < 1e-6, `α=${r.principalAngle}`);
   // Wu·(2·av) sanity: Wpl,u ≤ 2·avM·A/2... skip; consistency:
   check('rot-rect Wu+·avP', r.WuP * r.avP, r.Iu, 1e-9);
+  check('rot-rect Wplu', r.Wplu, 100 * 400 ** 2 / 4, 1e-9);
+  check('rot-rect Wplv', r.Wplv, 400 * 100 ** 2 / 4, 1e-9);
+  check('rot-rect uP relative to centroid', r.uP, 0, 1e-9, 1e-9);
+  check('rot-rect vP relative to centroid', r.vP, 0, 1e-9, 1e-9);
   checkTrue('rot-rect Wpl≥W', r.Wplu >= r.WuP * 0.9999);
 }
 
@@ -180,7 +230,47 @@ function mkComp(geometry: SectionComponent['geometry'], type: SectionComponent['
   // equal-area axes still centered
   check('holed yP=0', holed.yP, 0, 1e-6, 1e-6);
   check('holed zP=0', holed.zP, 0, 1e-6, 1e-6);
-  checkTrue('holed Wpl>0', holed.Wplu > 0 && holed.Wplv > 0);
+  check('holed Wpl,u', holed.Wplu, 4_250_000, 1e-9);
+  check('holed Wpl,v', holed.Wplv, 2_750_000, 1e-9);
+}
+
+// ─── Test 5b: Hollow built-ins retain their inner void in plastic scans ───
+{
+  const box = computeSectionProperties([
+    mkComp({ width: 200, height: 300, wallThickness: 10 }, 'box'),
+  ]).props;
+  const hollowRect = computeSectionProperties([
+    mkComp({ width: 200, height: 300, innerWidth: 180, innerHeight: 280 }, 'hollow-rectangle'),
+  ]).props;
+  const expectedWplu = (200 * 300 ** 2 - 180 * 280 ** 2) / 4;
+  const expectedWplv = (300 * 200 ** 2 - 280 * 180 ** 2) / 4;
+  check('box Wpl,u excludes hollow core', box.Wplu, expectedWplu, 1e-9);
+  check('box Wpl,v excludes hollow core', box.Wplv, expectedWplv, 1e-9);
+  check('hollow rectangle Wpl,u', hollowRect.Wplu, expectedWplu, 1e-9);
+  check('hollow rectangle Wpl,v', hollowRect.Wplv, expectedWplv, 1e-9);
+
+  const annulus = computeSectionProperties([
+    mkComp({ outerRadius: 100, innerRadius: 50 }, 'hollow-circle'),
+  ]).props;
+  const expectedAnnulusWpl = (4 / 3) * (100 ** 3 - 50 ** 3);
+  check('hollow circle Wpl,u', annulus.Wplu, expectedAnnulusWpl, 1e-4);
+  check('hollow circle Wpl,v', annulus.Wplv, expectedAnnulusWpl, 1e-4);
+
+  const ellipse = computeSectionProperties([
+    mkComp({ majorAxis: 200, minorAxis: 100 }, 'ellipse'),
+  ]).props;
+  // The horizontal major dimension gives the vertical U axis the larger
+  // inertia, so U/V plastic moduli follow the principal frame, not X/Y order.
+  check('ellipse α=90°', ellipse.principalAngle, 90, 1e-9, 1e-9);
+  check('ellipse Wpl,u about vertical U', ellipse.Wplu, (4 / 3) * 50 * 100 ** 2, 1e-4);
+  check('ellipse Wpl,v about horizontal V', ellipse.Wplv, (4 / 3) * 100 * 50 ** 2, 1e-4);
+
+  const circlePlusRectangle = computeSectionProperties([
+    mkComp({ radius: 50 }, 'circle'),
+    mkComp({ width: 100, height: 100 }, 'rectangle'),
+  ]).props;
+  const expectedCompositeWpl = (4 / 3) * 50 ** 3 + 100 * 100 ** 2 / 4;
+  check('circle + polygon plastic area scaling', circlePlusRectangle.Wplu, expectedCompositeWpl, 1e-4);
 }
 
 // ─── Test 6: Circle — exact torsion + approx property consistency ─────────
@@ -189,7 +279,10 @@ function mkComp(geometry: SectionComponent['geometry'], type: SectionComponent['
   check('circle A', c.area, Math.PI * 1e4, 1e-9);
   check('circle Ix', c.Ix, Math.PI * 1e8 / 4, 1e-9);
   check('circle It exact', computeComponentTorsion(mkComp({ radius: 100 }, 'circle')), Math.PI * 1e8 / 2, 1e-9);
-  checkTrue('circle Iu≈Iv', Math.abs(c.Iu - c.Iv) / c.Iu < 0.002); // 48-gon outline for u/v extremes
+  checkTrue('circle Iu≈Iv', Math.abs(c.Iu - c.Iv) / c.Iu < 0.002); // 48-gon outline for elastic extremes
+  const expectedWpl = 4 * 100 ** 3 / 3;
+  check('circle Wpl,u', c.Wplu, expectedWpl, 1e-4);
+  check('circle Wpl,v', c.Wplv, expectedWpl, 1e-4);
   checkTrue('circle Wu+>0', c.WuP > 0);
 }
 
@@ -475,6 +568,17 @@ function mkComp(geometry: SectionComponent['geometry'], type: SectionComponent['
     const Ix = (200 * 300 ** 3 - 160 * 260 ** 3) / 12;
     check('box (keyhole) area', pb.area, A, 1e-9);
     check('box (keyhole) Ix', pb.Ix, Ix, 1e-9);
+    check('combined box Wpl,u includes void ring', pb.Wplu, (200 * 300 ** 2 - 160 * 260 ** 2) / 4, 1e-9);
+    check('combined box Wpl,v includes void ring', pb.Wplv, (300 * 200 ** 2 - 260 * 160 ** 2) / 4, 1e-9);
+    const posedBox = computeSectionProperties([{
+      ...box,
+      position: { x: 1000, y: -500 },
+      rotation: 37,
+    }]).props;
+    check('combined hollow box Wpl,u invariant under pose', posedBox.Wplu, pb.Wplu, 1e-9);
+    check('combined hollow box Wpl,v invariant under pose', posedBox.Wplv, pb.Wplv, 1e-9);
+    check('combined hollow box uP relative to centroid', posedBox.uP, pb.uP, 1e-9);
+    check('combined hollow box vP relative to centroid', posedBox.vP, pb.vP, 1e-9);
     check('keyhole boundary signed area', Math.abs(signedArea(box.geometry.points!)), A, 1e-9);
   }
 
