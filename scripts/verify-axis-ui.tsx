@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import React, { act } from 'react';
+import { computeSectionProperties } from '../src/engine/geometry';
+import type { SectionComponent } from '../src/engine/types';
 
 async function main() {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -160,9 +162,109 @@ async function main() {
   assert.equal(svg.querySelectorAll('[data-axis-kind="plastic"]').length, 2, 'plastic axes return when toggled on');
   assert.equal(svg.querySelectorAll('[data-axis-kind="elastic-reference"]').length, 2, 'elastic references return when toggled on');
 
+  const lSectionButton = [...document.querySelectorAll<HTMLButtonElement>('button')]
+    .find(button => button.textContent?.includes('L-Section'));
+  assert.ok(lSectionButton, 'an asymmetric section is available to verify the principal-axis labels');
+  await act(async () => lSectionButton.click());
+  await act(async () => new Promise(resolve => setTimeout(resolve, 15)));
+
+  const fixtureComponent = (
+    id: string,
+    type: SectionComponent['type'],
+    geometry: SectionComponent['geometry'],
+  ): SectionComponent => ({
+    id,
+    name: id,
+    type,
+    geometry,
+    position: { x: 0, y: 0 },
+    rotation: 0,
+    operation: 'add',
+    materialId: 'steel-default',
+    visible: true,
+    locked: false,
+  });
+  const calculated = computeSectionProperties([
+    fixtureComponent('rectangle', 'rectangle', { width: 200, height: 300 }),
+    fixtureComponent('triangle', 'triangle', {
+      vertices: [{ x: -100, y: -75 }, { x: 100, y: -75 }, { x: 0, y: 75 }],
+    }),
+    fixtureComponent('l-section', 'l-section', { legWidth: 100, legHeight: 100, thickness: 10 }),
+  ]).props;
+  assert.ok(Math.abs(calculated.principalAngle) > 0.05, 'fixture should have a non-aligned principal frame');
+  const angleRow = [...document.querySelectorAll<HTMLElement>('.prop-row')]
+    .find(row => row.querySelector('.prop-label')?.textContent?.trim() === 'θ principal');
+  assert.ok(angleRow, 'the calculated principal angle should be displayed');
+  const displayedAngle = Number(angleRow.querySelector('.prop-value')?.textContent?.replace('°', '').trim());
+  assert.ok(Number.isFinite(displayedAngle));
+  assert.ok(Math.abs(displayedAngle - calculated.principalAngle) <= 0.0051,
+    `displayed principal angle ${displayedAngle}° should match calculation ${calculated.principalAngle}°`);
+
+  const radians = calculated.principalAngle * Math.PI / 180;
+  const directions = {
+    X: { x: 1, y: 0 },
+    Y: { x: 0, y: 1 },
+    U: { x: Math.cos(radians), y: Math.sin(radians) },
+    V: { x: -Math.sin(radians), y: Math.cos(radians) },
+  };
+  const axisTestIds = {
+    X: 'axis-centroidal-x',
+    Y: 'axis-centroidal-y',
+    U: 'axis-principal-u',
+    V: 'axis-principal-v',
+  } as const;
+  const axisLabelCentroidCircle = svg.querySelector<SVGCircleElement>('[data-testid="centroid-marker"] circle')!;
+  const centroid = {
+    x: Number(axisLabelCentroidCircle.getAttribute('cx')),
+    y: Number(axisLabelCentroidCircle.getAttribute('cy')),
+  };
+  const projection = (point: { x: number; y: number }, direction: { x: number; y: number }) =>
+    (point.x - centroid.x) * direction.x + (point.y - centroid.y) * direction.y;
+  for (const axisName of ['X', 'Y', 'U', 'V'] as const) {
+    const axis = svg.querySelector<SVGLineElement>(`[data-testid="${axisTestIds[axisName]}"]`);
+    const label = svg.querySelector<SVGTextElement>(`[data-testid="axis-label-${axisName.toLowerCase()}"]`);
+    assert.ok(axis, `${axisName} axis geometry should be rendered`);
+    assert.ok(label, `${axisName} axis label should be rendered`);
+    assert.equal(label.textContent?.trim(), axisName, `${axisName} label should match its axis`);
+    assert.equal(label.getAttribute('aria-label'), `${axisName} axis`);
+
+    const x1 = Number(axis.getAttribute('x1'));
+    const y1 = Number(axis.getAttribute('y1'));
+    const x2 = Number(axis.getAttribute('x2'));
+    const y2 = Number(axis.getAttribute('y2'));
+    const length = Math.hypot(x2 - x1, y2 - y1);
+    const actualDirection = { x: (x2 - x1) / length, y: (y2 - y1) / length };
+    const expectedDirection = directions[axisName];
+    assert.ok(Math.abs(actualDirection.x - expectedDirection.x) < 1e-7,
+      `${axisName} axis X direction should match its calculation`);
+    assert.ok(Math.abs(actualDirection.y - expectedDirection.y) < 1e-7,
+      `${axisName} axis Y direction should match its calculation`);
+
+    const labelPoint = {
+      x: Number(label.getAttribute('x')),
+      y: -Number(label.getAttribute('y')),
+    };
+    const labelProjection = projection(labelPoint, expectedDirection);
+    const endProjection = Math.max(
+      projection({ x: x1, y: y1 }, expectedDirection),
+      projection({ x: x2, y: y2 }, expectedDirection),
+    );
+    assert.ok(labelProjection > endProjection * 0.5,
+      `${axisName} label should sit near the positive end of its matching axis`);
+  }
+
+  const sin = Math.sin(radians);
+  const cos = Math.cos(radians);
+  const calculatedIu = calculated.Ix * cos ** 2 + calculated.Iy * sin ** 2 - 2 * calculated.Ixy * sin * cos;
+  const calculatedIv = calculated.Ix * sin ** 2 + calculated.Iy * cos ** 2 + 2 * calculated.Ixy * sin * cos;
+  assert.ok(Math.abs(calculatedIu - calculated.Imax) < calculated.Imax * 1e-9,
+    'U axis direction should produce the calculated maximum principal inertia');
+  assert.ok(Math.abs(calculatedIv - calculated.Imin) < calculated.Imin * 1e-9,
+    'V axis direction should produce the calculated minimum principal inertia');
+
   await act(async () => root.unmount());
   dom.window.close();
-  console.log('Canvas axis UI checks passed: axis overlays, hover, neutral-axis toggle, and persistent centroidal axes.');
+  console.log('Canvas axis UI checks passed: overlays, hover, neutral-axis toggle, and X/Y/U/V labels aligned with calculated axes.');
 }
 
 main().catch(error => {

@@ -969,7 +969,12 @@ export function computeSectionProperties(components: SectionComponent[]): {
   const R = Math.sqrt(diff * diff + Ixy * Ixy);
   const Imax = avg + R;
   const Imin = avg - R;
-  const principalAngle = Ixy !== 0 ? (Math.atan2(-Ixy, diff) / 2) / DEG : 0;
+  // When Ixy is zero, the principal axes are still determined by which
+  // centroidal inertia is larger: U is horizontal if Ix ≥ Iy, otherwise it
+  // is vertical. The nonzero-Ixy formula selects the Imax direction directly.
+  const principalAngle = Ixy === 0
+    ? (diff < 0 ? 90 : 0)
+    : (Math.atan2(-Ixy, diff) / 2) / DEG;
 
   traceSteps.push(
     { label: 'Ix', formula: 'Ix = Σ(Ici + Ai·di²)', substitution: '', result: fmtSci(Ix), unit: 'mm⁴' },

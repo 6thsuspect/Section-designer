@@ -78,6 +78,15 @@ function mkComp(geometry: SectionComponent['geometry'], type: SectionComponent['
   check('rect It (~4.7e8)', Jcalc, Jexact, 0.01);
 }
 
+// ─── Test 1b: Wide rectangle — U follows the major inertia (vertical) ──────
+{
+  const r = computeSectionProperties([mkComp({ width: 300, height: 200 })]).props;
+  checkTrue('wide rect Iy > Ix', r.Iy > r.Ix);
+  check('wide rect α=90°', r.principalAngle, 90, 1e-9, 1e-9);
+  check('wide rect Iu=Imax=Iy', r.Iu, r.Iy);
+  check('wide rect Iv=Imin=Ix', r.Iv, r.Ix);
+}
+
 // ─── Test 2: Symmetric I-section → Iyz≈0, α≈0 ─────────────────────────────
 {
   const g = { flangeWidth: 200, flangeThickness: 15, webHeight: 270, webThickness: 10, bottomFlangeWidth: 200, bottomFlangeThickness: 15 };
@@ -105,8 +114,11 @@ function mkComp(geometry: SectionComponent['geometry'], type: SectionComponent['
     bottomFlangeWidth: 2000,
     bottomFlangeThickness: 15,
   }, 'i-section')]).props;
-  check('thin-web I-section Wpl,u', thinWeb.Wplu, 2 * 2000 * 15 * 142.5 + 0.1 * 270 ** 2 / 4, 1e-9);
-  check('thin-web I-section Wpl,v', thinWeb.Wplv, 2 * 15 * 2000 ** 2 / 4 + 270 * 0.1 ** 2 / 4, 1e-9);
+  // The wide flanges make Iy > Ix, so U is vertical (90°) and Wpl,u is
+  // measured from the horizontal X-coordinate; V is horizontal.
+  check('thin-web I-section α=90°', thinWeb.principalAngle, 90, 1e-9, 1e-9);
+  check('thin-web I-section Wpl,u about vertical U', thinWeb.Wplu, 2 * 15 * 2000 ** 2 / 4 + 270 * 0.1 ** 2 / 4, 1e-9);
+  check('thin-web I-section Wpl,v about horizontal V', thinWeb.Wplv, 2 * 2000 * 15 * 142.5 + 0.1 * 270 ** 2 / 4, 1e-9);
   checkTrue('I-section Wpl≥W', r.Wplu > r.WuP);
   checkTrue('I-section It>0', r.It > 0, `It=${r.It}`);
 }
@@ -247,8 +259,11 @@ function mkComp(geometry: SectionComponent['geometry'], type: SectionComponent['
   const ellipse = computeSectionProperties([
     mkComp({ majorAxis: 200, minorAxis: 100 }, 'ellipse'),
   ]).props;
-  check('ellipse Wpl,u', ellipse.Wplu, (4 / 3) * 100 * 50 ** 2, 1e-4);
-  check('ellipse Wpl,v', ellipse.Wplv, (4 / 3) * 50 * 100 ** 2, 1e-4);
+  // The horizontal major dimension gives the vertical U axis the larger
+  // inertia, so U/V plastic moduli follow the principal frame, not X/Y order.
+  check('ellipse α=90°', ellipse.principalAngle, 90, 1e-9, 1e-9);
+  check('ellipse Wpl,u about vertical U', ellipse.Wplu, (4 / 3) * 50 * 100 ** 2, 1e-4);
+  check('ellipse Wpl,v about horizontal V', ellipse.Wplv, (4 / 3) * 100 * 50 ** 2, 1e-4);
 
   const circlePlusRectangle = computeSectionProperties([
     mkComp({ radius: 50 }, 'circle'),
