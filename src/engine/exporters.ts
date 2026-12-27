@@ -6,7 +6,15 @@ import { exportMidasMCT } from './midasMct';
 import type { SectionProject, SectionProperties, CalcTrace, SectionFileFormat, SectionComponent, Point } from './types';
 import type { Worksheet, Fill, Style } from 'exceljs';
 import { fmt, fmtSci, computeComponentProps } from './geometry';
-import { sheetPropertyGroups, sheetLines, type SheetLine } from './pdfSheet';
+import {
+  SHEET,
+  computeSheetLayout,
+  sheetDate,
+  sheetLines,
+  sheetPropertyGroups,
+  splitColumns,
+  type SheetLine,
+} from './pdfSheet';
 
 // ─── Constants ────────────────────────────────────────────────────────────
 
@@ -934,11 +942,19 @@ export async function exportExcel(project: SectionProject, props: SectionPropert
 // written as real numeric values in cells (no formulas required — exactly the
 // data shown on the PDF sheet, but editable / usable in Excel).
 
-const SHEET_HEADER_FILL: Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
-const SHEET_WHITE_FONT = { bold: true, color: { argb: 'FFFFFFFF' } } as const;
 const SHEET_INK = '#141414';
 const SHEET_SOFT = '#555555';
 const SHEET_FILL = '#e8e8e8';
+
+/** Excel unit conversions (default Calibri 11 font, 96 DPI). */
+const MDW = 7; // max digit width in px
+const colPx = (chars: number): number => Math.round(chars * MDW + 5);
+const ptToPx = (pt: number): number => Math.round(pt * 96 / 72);
+const mmToPt = (mm: number): number => mm * 72 / 25.4;
+
+/** Thin ink border style matching the PDF sheet's hairline frames. */
+const SHEET_BORDER = { style: 'thin' as const, color: { argb: 'FF141414' } };
+const SHEET_RULE = { style: 'thin' as const, color: { argb: 'FF858585' } };
 
 /** Paper-space rings for every visible component (combined → true rings). */
 function sheetSectionRings(project: SectionProject): { material: Point[][][]; holes: Point[][] } {
@@ -981,11 +997,17 @@ function sheetArrow(ctx: CanvasRenderingContext2D, tip: { x: number; y: number }
 /**
  * Rasterise the single-page section figure to a PNG (raw base64) so it can be
  * embedded as an image in the Excel sheet — visually identical to the figure
- * drawn on the PDF sheet.
+ * drawn on the PDF sheet. `aspect` (width/height) lets the canvas match the
+ * figure box so the embedded image is never distorted.
  */
-function renderSheetFigure(props: SectionProperties, project: SectionProject): { dataUrl: string; width: number; height: number } | null {
+function renderSheetFigure(
+  props: SectionProperties,
+  project: SectionProject,
+  aspect: number,
+): { dataUrl: string; width: number; height: number } | null {
   try {
-    const W = 750, H = 500; // logical box; rendered at 2× for crispness
+    const W = 750;
+    const H = Math.round(W / aspect); // match the figure-box aspect ratio
     const dpr = 2;
     const canvas = document.createElement('canvas');
     canvas.width = W * dpr;
@@ -1175,36 +1197,58 @@ function sheetPower(power?: number): string {
   return power ? (SUPERSCRIPT[power] ?? `^${power}`) : '';
 }
 
+/** Apply a thin border around the perimeter of a rectangular cell range. */
+function boxBorder(ws: Worksheet, r1: number, c1: number, r2: number, c2: number, style = SHEET_BORDER) {
+  for (let c = c1; c <= c2; c++) {
+    ws.getCell(r1, c).border = { ...ws.getCell(r1, c).border, top: style };
+    ws.getCell(r2, c).border = { ...ws.getCell(r2, c).border, bottom: style };
+  }
+  for (let r = r1; r <= r2; r++) {
+    ws.getCell(r, c1).border = { ...ws.getCell(r, c1).border, left: style };
+    ws.getCell(r, c2).border = { ...ws.getCell(r, c2).border, right: style };
+  }
+}
+
+/**
+ * Write one property column (Symbol | Description | Value | Unit) into four
+ * consecutive columns starting at `base`. Styled to match the PDF sheet:
+ * monochrome, bold uppercase headings with a thin rule, italic symbols.
+ */
 function writePropColumn(ws: Worksheet, lines: SheetLine[], startRow: number, base: number): void {
   let r = startRow;
   for (const line of lines) {
     if (line.kind === 'heading') {
       const cell = ws.getCell(r, base);
       cell.value = line.title.toUpperCase();
-      cell.font = SHEET_WHITE_FONT;
-      cell.fill = SHEET_HEADER_FILL;
+      cell.font = { bold: true, size: 7, color: { argb: 'FF141414' } };
       cell.alignment = { vertical: 'middle', horizontal: 'left' };
-      ws.mergeCells(r, base, r, base + 3);
+      // thin rule under the heading (spans the 4 sub-columns)
+      for (let c = base; c <= base + 3; c++) {
+        ws.getCell(r, c).border = { ...ws.getCell(r, c).border, bottom: SHEET_RULE };
+      }
     } else {
       const row = line.row;
       const symbol = (row.greek ? 'α' : row.symbol) +
         (row.sub ? (row.greek ? '' : (row.sub.includes(',') ? `(${row.sub})` : row.sub)) : '');
       const sym = ws.getCell(r, base);
       sym.value = symbol;
-      sym.font = { italic: true, bold: true };
+      sym.font = { italic: true, bold: true, size: 9, color: { argb: 'FF141414' } };
       sym.alignment = { vertical: 'middle', horizontal: 'left' };
 
       const desc = ws.getCell(r, base + 1);
       desc.value = row.description;
-      desc.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+      desc.font = { size: 7.5, color: { argb: 'FF555555' } };
+      desc.alignment = { vertical: 'middle', horizontal: 'left' };
 
       const val = ws.getCell(r, base + 2);
       val.value = Number.isFinite(row.value) ? row.value : null;
       val.numFmt = sheetNumFmt(row.value);
+      val.font = { size: 8, color: { argb: 'FF141414' } };
       val.alignment = { vertical: 'middle', horizontal: 'right' };
 
       const unitCell = ws.getCell(r, base + 3);
       unitCell.value = row.unit + sheetPower(row.power);
+      unitCell.font = { size: 7.5, color: { argb: 'FF555555' } };
       unitCell.alignment = { vertical: 'middle', horizontal: 'left' };
     }
     r++;
@@ -1223,50 +1267,113 @@ export async function exportExcelSheet(props: SectionProperties, project: Sectio
     const ws = workbook.addWorksheet('Section Sheet');
     ws.views = [{ state: 'normal' }];
 
-    const nVisible = project.components.filter(c => c.visible).length;
+    // ─── Compute the PDF sheet layout (mm) to mirror its proportions ───
+    const { material, holes } = sheetSectionRings(project);
+    const box = sheetBbox([...material.flat(), ...holes]);
+    const sectionW = box ? box.maxX - box.minX : 0;
+    const sectionH = box ? box.maxY - box.minY : 0;
+    const envelope = sheetBbox(material.flat());
+    const lines = sheetLines(sheetPropertyGroups(props, unit,
+      envelope ? { width: envelope.maxX - envelope.minX, height: envelope.maxY - envelope.minY } : undefined));
+    const [colA, colB] = splitColumns(lines);
+    const L = computeSheetLayout(sectionW, sectionH, Math.max(colA.length, colB.length));
 
-    // ─── Title + meta ───
-    ws.getCell('A1').value = `${project.name} — Section Sheet`;
-    ws.getCell('A1').font = { bold: true, size: 16 };
-    ws.mergeCells('A1:O1');
-    ws.getCell('A2').value = `Units: ${unit}   ·   Revision: ${project.revision}   ·   ${nVisible} component(s)`;
-    ws.getCell('A2').font = { italic: true, color: { argb: 'FF64748B' } };
-    ws.mergeCells('A2:O2');
+    // ─── Column grid: A-I (9 columns) ───
+    // Left property half: A(sym) B(desc) C(value) D(unit)  |  E divider  |  Right half: F(sym) G(desc) H(value) I(unit)
+    const colWidths = [7, 30, 13, 8, 1.5, 7, 30, 13, 8];
+    colWidths.forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+    const totalW_px = colWidths.reduce((s, w) => s + colPx(w), 0);
 
-    // ─── Figure (embedded PNG, A4..J29) ───
-    const fig = renderSheetFigure(props, project);
-    // Uniform 75px-ish columns so the embedded image is not distorted.
-    for (let c = 1; c <= 10; c++) ws.getColumn(c).width = 10;
-    ws.getColumn(11).width = 2; // gap between figure and properties
-    for (let r = 4; r <= 29; r++) ws.getRow(r).height = 15; // ~20px → 500px tall figure
+    // ─── Row plan (title, figure box, gap, properties box, date) ───
+    const titleH = mmToPt(SHEET.margin + 4);          // title band
+    const figH_pt = mmToPt(L.figure.h);               // figure box height
+    const gapH = mmToPt(SHEET.gap);                    // gap between boxes
+    const rowH_pt = mmToPt(L.rowH);                   // property row height
+    const propRows = Math.max(colA.length, colB.length);
+    const dateH = mmToPt(SHEET.margin);
+
+    // Figure box: split into rows ≤ 200pt (Excel max row height is 409.5pt)
+    const figRowH = Math.min(200, figH_pt);
+    const figRows = Math.max(1, Math.ceil(figH_pt / figRowH));
+    const figActualH = figRowH * figRows;
+
+    const TITLE_ROW = 1;
+    const FIG_TOP = TITLE_ROW + 1;
+    const FIG_BOT = FIG_TOP + figRows - 1;
+    const GAP_ROW = FIG_BOT + 1;
+    const PROP_TOP = GAP_ROW + 1;
+    const PROP_BOT = PROP_TOP + propRows - 1;
+    const DATE_ROW = PROP_BOT + 1;
+
+    ws.getRow(TITLE_ROW).height = titleH;
+    for (let r = FIG_TOP; r <= FIG_BOT; r++) ws.getRow(r).height = figRowH;
+    ws.getRow(GAP_ROW).height = gapH;
+    for (let r = PROP_TOP; r <= PROP_BOT; r++) ws.getRow(r).height = rowH_pt;
+    ws.getRow(DATE_ROW).height = dateH;
+
+    // ─── Title (top-left) ───
+    const title = ws.getCell(TITLE_ROW, 1);
+    title.value = project.name || 'Untitled section';
+    title.font = { bold: true, size: SHEET.titleSize, color: { argb: 'FF141414' } };
+    title.alignment = { vertical: 'bottom', horizontal: 'left' };
+    ws.mergeCells(TITLE_ROW, 1, TITLE_ROW, 9);
+
+    // ─── Figure box (bordered) + embedded figure ───
+    boxBorder(ws, FIG_TOP, 1, FIG_BOT, 9, SHEET_BORDER);
+    const figAspect = L.figure.w / L.figure.h;
+    const fig = renderSheetFigure(props, project, figAspect);
     if (fig) {
+      // Scale the canvas to fill the figure box exactly (same aspect → no distortion).
+      const figBoxW_px = totalW_px;
+      const figBoxH_px = ptToPx(figActualH);
       const imageId = workbook.addImage({ base64: fig.dataUrl, extension: 'png' });
-      // Anchor the figure across the figure block (A4:J29); Excel scales it to fit.
-      ws.addImage(imageId, { editAs: 'oneCell', tl: { col: 0, row: 3 }, ext: { width: fig.width, height: fig.height } });
+      ws.addImage(imageId, {
+        editAs: 'oneCell',
+        tl: { col: 0, row: FIG_TOP - 1 },
+        ext: { width: figBoxW_px, height: figBoxH_px },
+      });
+    } else {
+      const cell = ws.getCell(FIG_TOP, 1);
+      cell.value = 'No section geometry';
+      cell.font = { italic: true, size: 9, color: { argb: 'FF555555' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'center' };
+      ws.mergeCells(FIG_TOP, 1, FIG_BOT, 9);
     }
 
-    // ─── Properties (numeric values in cells), to the right of the figure ───
-    const envelope = sheetBbox(sheetSectionRings(project).material.flat() ?? []);
-    const lines = sheetLines(
-      sheetPropertyGroups(
-        props,
-        unit,
-        envelope ? { width: envelope.maxX - envelope.minX, height: envelope.maxY - envelope.minY } : undefined,
-      ),
-    );
-    // Single block: Symbol | Description | Value | Unit
-    ws.getColumn(12).width = 9;   // L — symbol
-    ws.getColumn(13).width = 42;  // M — description
-    ws.getColumn(14).width = 16;  // N — value
-    ws.getColumn(15).width = 9;   // O — unit
-    const startRow = 4;
-    writePropColumn(ws, lines, startRow, 12);
+    // ─── Properties box (bordered, two columns with a divider) ───
+    boxBorder(ws, PROP_TOP, 1, PROP_BOT, 9, SHEET_BORDER);
+    // column divider between left (A-D) and right (F-I) halves
+    for (let r = PROP_TOP; r <= PROP_BOT; r++) {
+      ws.getCell(r, 5).border = { ...ws.getCell(r, 5).border, left: SHEET_RULE, right: SHEET_RULE };
+    }
+    writePropColumn(ws, colA, PROP_TOP, 1);   // left half A-D
+    writePropColumn(ws, colB, PROP_TOP, 6);   // right half F-I
 
-    // ─── Footer / date ───
-    const lastRow = startRow + lines.length + 1;
-    ws.getCell(lastRow, 12).value = `Generated: ${new Date().toLocaleString()}   ·   ${APP_NAME} ${APP_VERSION}`;
-    ws.getCell(lastRow, 12).font = { italic: true, color: { argb: 'FF64748B' } };
-    ws.mergeCells(lastRow, 12, lastRow, 15);
+    // ─── Date (bottom-right) ───
+    const dateCell = ws.getCell(DATE_ROW, 9);
+    dateCell.value = sheetDate(new Date());
+    dateCell.font = { size: SHEET.dateSize, color: { argb: 'FF555555' } };
+    dateCell.alignment = { vertical: 'top', horizontal: 'right' };
+    ws.mergeCells(DATE_ROW, 1, DATE_ROW, 9);
+
+    // ─── Page setup: A4 portrait, fit to one page (matches Export PDF) ───
+    const sheetMargins = {
+      top: SHEET.margin / 25.4,
+      bottom: SHEET.margin / 25.4,
+      left: SHEET.margin / 25.4,
+      right: SHEET.margin / 25.4,
+      header: 0.3,
+      footer: 0.3,
+    };
+    ws.pageSetup = {
+      paperSize: 9, // A4
+      orientation: 'portrait',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 1,
+      margins: sheetMargins,
+      printArea: `A1:I${DATE_ROW}`,
+    };
 
     const buffer = await workbook.xlsx.writeBuffer();
     const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });

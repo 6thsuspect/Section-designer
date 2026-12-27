@@ -201,7 +201,7 @@ export default function ExportMenu({
               <line x1="14" y1="14" x2="10" y2="18"/>
             </svg>
             <div>
-              <div className="font-medium">EXCEL EXCEL (Single sheet)</div>
+              <div className="font-medium">Export Excel (Single sheet)</div>
               <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Single-sheet section sheet (figure + properties)</div>
             </div>
           </button>
