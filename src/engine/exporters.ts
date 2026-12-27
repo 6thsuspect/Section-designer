@@ -1,4 +1,4 @@
-import { componentRegion } from './combine';
+import { componentRegion, componentRenderRings } from './combine';
 import { cadRegion, synchronizeCadRegions, triangulateCadRegion } from './cadRegion';
 import { isClosedCadPath, uniqueCadVertices } from './cadPath';
 import { dimensionGeometry, drawingEntityPoints } from './cad';
@@ -6,6 +6,7 @@ import { exportMidasMCT } from './midasMct';
 import type { SectionProject, SectionProperties, CalcTrace, SectionFileFormat, SectionComponent, Point } from './types';
 import type { Worksheet, Fill, Style } from 'exceljs';
 import { fmt, fmtSci, computeComponentProps } from './geometry';
+import { sheetPropertyGroups, sheetLines, type SheetLine } from './pdfSheet';
 
 // ─── Constants ────────────────────────────────────────────────────────────
 
@@ -923,6 +924,363 @@ export async function exportExcel(project: SectionProject, props: SectionPropert
   } catch (e) {
     console.error('Excel export failed:', e);
     alert('Failed to export Excel. Please try again.');
+  }
+}
+
+// ─── Excel Single-Sheet Export (figure + properties in cells) ─────────────
+//
+// Mirrors the single-page PDF technical sheet: the section figure is rendered
+// to a PNG and embedded on a single worksheet, and the section properties are
+// written as real numeric values in cells (no formulas required — exactly the
+// data shown on the PDF sheet, but editable / usable in Excel).
+
+const SHEET_HEADER_FILL: Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+const SHEET_WHITE_FONT = { bold: true, color: { argb: 'FFFFFFFF' } } as const;
+const SHEET_INK = '#141414';
+const SHEET_SOFT = '#555555';
+const SHEET_FILL = '#e8e8e8';
+
+/** Paper-space rings for every visible component (combined → true rings). */
+function sheetSectionRings(project: SectionProject): { material: Point[][][]; holes: Point[][] } {
+  const material: Point[][][] = [];
+  const holes: Point[][] = [];
+  for (const c of project.components) {
+    if (!c.visible) continue;
+    const rings = componentRenderRings(c) ?? [computeComponentProps(c).outline];
+    const valid = rings.filter(r => r.length >= 3);
+    if (valid.length === 0) continue;
+    if (c.operation === 'subtract') holes.push(...valid);
+    else material.push(valid);
+  }
+  return { material, holes };
+}
+
+function sheetBbox(rings: Point[][]): { minX: number; maxX: number; minY: number; maxY: number } | null {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const r of rings) for (const p of r) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return Number.isFinite(minX) ? { minX, maxX, minY, maxY } : null;
+}
+
+function sheetArrow(ctx: CanvasRenderingContext2D, tip: { x: number; y: number }, dx: number, dy: number, len = 10, half = 3) {
+  const bx = tip.x - dx * len, by = tip.y - dy * len;
+  ctx.beginPath();
+  ctx.moveTo(tip.x, tip.y);
+  ctx.lineTo(bx - dy * half, by + dx * half);
+  ctx.lineTo(bx + dy * half, by - dx * half);
+  ctx.closePath();
+  ctx.fillStyle = SHEET_INK;
+  ctx.fill();
+}
+
+/**
+ * Rasterise the single-page section figure to a PNG (raw base64) so it can be
+ * embedded as an image in the Excel sheet — visually identical to the figure
+ * drawn on the PDF sheet.
+ */
+function renderSheetFigure(props: SectionProperties, project: SectionProject): { dataUrl: string; width: number; height: number } | null {
+  try {
+    const W = 750, H = 500; // logical box; rendered at 2× for crispness
+    const dpr = 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.scale(dpr, dpr);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, W, H);
+
+    const { material, holes } = sheetSectionRings(project);
+    const box = sheetBbox([...material.flat(), ...holes]);
+    const env = sheetBbox(material.flat()) ?? box;
+    const unit = project.units;
+
+    const pad = 24;
+    const dimRoom = 48;
+    const availW = W - 2 * pad - dimRoom;
+    const availH = H - 2 * pad - dimRoom;
+
+    if (!box || box.maxX - box.minX <= 0 || box.maxY - box.minY <= 0) {
+      ctx.fillStyle = SHEET_SOFT;
+      ctx.font = 'italic 18px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('No section geometry', W / 2, H / 2);
+      return { dataUrl: canvas.toDataURL('image/png').split(',')[1], width: W, height: H };
+    }
+
+    const sectionW = box.maxX - box.minX;
+    const sectionH = box.maxY - box.minY;
+    const scale = Math.min(availW / sectionW, availH / sectionH);
+    const midX = (box.minX + box.maxX) / 2;
+    const midY = (box.minY + box.maxY) / 2;
+    const cx = pad + availW / 2;
+    const cy = pad + availH / 2;
+    const P = (p: Point) => ({ x: cx + (p.x - midX) * scale, y: cy - (p.y - midY) * scale });
+
+    ctx.lineJoin = 'miter';
+
+    // Material (per component; even-odd keeps combined-section voids open)
+    for (const rings of material) {
+      ctx.beginPath();
+      for (const ring of rings) {
+        ring.forEach((p, i) => {
+          const q = P(p);
+          if (i === 0) ctx.moveTo(q.x, q.y); else ctx.lineTo(q.x, q.y);
+        });
+        ctx.closePath();
+      }
+      ctx.fillStyle = SHEET_FILL;
+      ctx.fill('evenodd');
+      ctx.strokeStyle = SHEET_INK;
+      ctx.lineWidth = 1.2;
+      for (const ring of rings) {
+        ctx.beginPath();
+        ring.forEach((p, i) => {
+          const q = P(p);
+          if (i === 0) ctx.moveTo(q.x, q.y); else ctx.lineTo(q.x, q.y);
+        });
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+
+    // Subtracted shapes / holes: paper-white with outline
+    ctx.fillStyle = '#ffffff';
+    for (const ring of holes) {
+      ctx.beginPath();
+      ring.forEach((p, i) => {
+        const q = P(p);
+        if (i === 0) ctx.moveTo(q.x, q.y); else ctx.lineTo(q.x, q.y);
+      });
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = SHEET_INK;
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+    }
+
+    // Centroid marker
+    const g = P({ x: props.centroidX, y: props.centroidY });
+    const r = 4;
+    ctx.strokeStyle = SHEET_INK;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(g.x, g.y, r, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(g.x - 2.6 * r, g.y); ctx.lineTo(g.x + 2.6 * r, g.y);
+    ctx.moveTo(g.x, g.y - 2.6 * r); ctx.lineTo(g.x, g.y + 2.6 * r);
+    ctx.stroke();
+    ctx.fillStyle = SHEET_INK;
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('CG', g.x + 1.6 * r, g.y - 1.6 * r);
+
+    // Principal axes (only when they differ from Y/Z)
+    if (Math.abs(props.principalAngle) > 0.05 && Math.abs(Math.abs(props.principalAngle) - 90) > 0.05) {
+      const a = (props.principalAngle * Math.PI) / 180;
+      const ux = Math.cos(a), uy = -Math.sin(a);
+      const diag = Math.hypot(availW, availH) / 2 * 1.1;
+      ctx.save();
+      ctx.setLineDash([6, 3, 2, 3]);
+      ctx.strokeStyle = SHEET_SOFT;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(g.x - ux * diag, g.y - uy * diag);
+      ctx.lineTo(g.x + ux * diag, g.y + uy * diag);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(g.x + uy * diag, g.y - ux * diag);
+      ctx.lineTo(g.x - uy * diag, g.y + ux * diag);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = SHEET_SOFT;
+      ctx.font = 'italic 11px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('u', g.x + ux * diag + 4, g.y + uy * diag);
+      ctx.fillText('v', g.x - uy * diag - 4, g.y + ux * diag);
+    }
+
+    // Overall dimensions: width below, height to the right
+    const e = env ?? box;
+    const envW = e.maxX - e.minX;
+    const envH = e.maxY - e.minY;
+    const tl = P({ x: e.minX, y: e.maxY });
+    const br = P({ x: e.maxX, y: e.minY });
+    const off = 16;
+    ctx.strokeStyle = SHEET_INK;
+    ctx.fillStyle = SHEET_INK;
+    ctx.lineWidth = 1;
+    // width
+    const yd = br.y + off;
+    ctx.beginPath();
+    ctx.moveTo(tl.x, br.y + 3); ctx.lineTo(tl.x, yd + 4);
+    ctx.moveTo(br.x, br.y + 3); ctx.lineTo(br.x, yd + 4);
+    ctx.moveTo(tl.x, yd); ctx.lineTo(br.x, yd);
+    ctx.stroke();
+    sheetArrow(ctx, { x: tl.x, y: yd }, -1, 0);
+    sheetArrow(ctx, { x: br.x, y: yd }, 1, 0);
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText(`${fmt(envW)} ${unit}`, (tl.x + br.x) / 2, yd + 4);
+    // height
+    const xd = br.x + off;
+    ctx.beginPath();
+    ctx.moveTo(br.x + 3, tl.y); ctx.lineTo(xd + 4, tl.y);
+    ctx.moveTo(br.x + 3, br.y); ctx.lineTo(xd + 4, br.y);
+    ctx.moveTo(xd, tl.y); ctx.lineTo(xd, br.y);
+    ctx.stroke();
+    sheetArrow(ctx, { x: xd, y: tl.y }, 0, -1);
+    sheetArrow(ctx, { x: xd, y: br.y }, 0, 1);
+    ctx.save();
+    ctx.translate(xd + 6, (tl.y + br.y) / 2);
+    ctx.rotate(Math.PI / 2);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${fmt(envH)} ${unit}`, 0, 0);
+    ctx.restore();
+
+    // Units note (bottom-left)
+    ctx.fillStyle = SHEET_SOFT;
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(`Dimensions in ${unit}`, pad, H - pad / 2);
+
+    return { dataUrl: canvas.toDataURL('image/png').split(',')[1], width: W, height: H };
+  } catch {
+    return null;
+  }
+}
+
+function sheetNumFmt(v: number): string {
+  const a = Math.abs(v);
+  if (!Number.isFinite(v) || a === 0) return '0.000';
+  if (a >= 1e5 || a < 1e-3) return '0.000E+00';
+  if (a >= 1000) return '0.0';
+  if (a >= 100) return '0.00';
+  return '0.000';
+}
+
+const SUPERSCRIPT: Record<number, string> = { 2: '²', 3: '³', 4: '⁴' };
+function sheetPower(power?: number): string {
+  return power ? (SUPERSCRIPT[power] ?? `^${power}`) : '';
+}
+
+function writePropColumn(ws: Worksheet, lines: SheetLine[], startRow: number, base: number): void {
+  let r = startRow;
+  for (const line of lines) {
+    if (line.kind === 'heading') {
+      const cell = ws.getCell(r, base);
+      cell.value = line.title.toUpperCase();
+      cell.font = SHEET_WHITE_FONT;
+      cell.fill = SHEET_HEADER_FILL;
+      cell.alignment = { vertical: 'middle', horizontal: 'left' };
+      ws.mergeCells(r, base, r, base + 3);
+    } else {
+      const row = line.row;
+      const symbol = (row.greek ? 'α' : row.symbol) +
+        (row.sub ? (row.greek ? '' : (row.sub.includes(',') ? `(${row.sub})` : row.sub)) : '');
+      const sym = ws.getCell(r, base);
+      sym.value = symbol;
+      sym.font = { italic: true, bold: true };
+      sym.alignment = { vertical: 'middle', horizontal: 'left' };
+
+      const desc = ws.getCell(r, base + 1);
+      desc.value = row.description;
+      desc.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+
+      const val = ws.getCell(r, base + 2);
+      val.value = Number.isFinite(row.value) ? row.value : null;
+      val.numFmt = sheetNumFmt(row.value);
+      val.alignment = { vertical: 'middle', horizontal: 'right' };
+
+      const unitCell = ws.getCell(r, base + 3);
+      unitCell.value = row.unit + sheetPower(row.power);
+      unitCell.alignment = { vertical: 'middle', horizontal: 'left' };
+    }
+    r++;
+  }
+}
+
+export async function exportExcelSheet(props: SectionProperties, project: SectionProject): Promise<void> {
+  try {
+    const ExcelJS = await import('exceljs');
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = APP_NAME;
+    workbook.created = new Date();
+    workbook.calcProperties.fullCalcOnLoad = true;
+
+    const unit = project.units;
+    const ws = workbook.addWorksheet('Section Sheet');
+    ws.views = [{ state: 'normal' }];
+
+    const nVisible = project.components.filter(c => c.visible).length;
+
+    // ─── Title + meta ───
+    ws.getCell('A1').value = `${project.name} — Section Sheet`;
+    ws.getCell('A1').font = { bold: true, size: 16 };
+    ws.mergeCells('A1:O1');
+    ws.getCell('A2').value = `Units: ${unit}   ·   Revision: ${project.revision}   ·   ${nVisible} component(s)`;
+    ws.getCell('A2').font = { italic: true, color: { argb: 'FF64748B' } };
+    ws.mergeCells('A2:O2');
+
+    // ─── Figure (embedded PNG, A4..J29) ───
+    const fig = renderSheetFigure(props, project);
+    // Uniform 75px-ish columns so the embedded image is not distorted.
+    for (let c = 1; c <= 10; c++) ws.getColumn(c).width = 10;
+    ws.getColumn(11).width = 2; // gap between figure and properties
+    for (let r = 4; r <= 29; r++) ws.getRow(r).height = 15; // ~20px → 500px tall figure
+    if (fig) {
+      const imageId = workbook.addImage({ base64: fig.dataUrl, extension: 'png' });
+      // Anchor the figure across the figure block (A4:J29); Excel scales it to fit.
+      ws.addImage(imageId, { editAs: 'oneCell', tl: { col: 0, row: 3 }, ext: { width: fig.width, height: fig.height } });
+    }
+
+    // ─── Properties (numeric values in cells), to the right of the figure ───
+    const envelope = sheetBbox(sheetSectionRings(project).material.flat() ?? []);
+    const lines = sheetLines(
+      sheetPropertyGroups(
+        props,
+        unit,
+        envelope ? { width: envelope.maxX - envelope.minX, height: envelope.maxY - envelope.minY } : undefined,
+      ),
+    );
+    // Single block: Symbol | Description | Value | Unit
+    ws.getColumn(12).width = 9;   // L — symbol
+    ws.getColumn(13).width = 42;  // M — description
+    ws.getColumn(14).width = 16;  // N — value
+    ws.getColumn(15).width = 9;   // O — unit
+    const startRow = 4;
+    writePropColumn(ws, lines, startRow, 12);
+
+    // ─── Footer / date ───
+    const lastRow = startRow + lines.length + 1;
+    ws.getCell(lastRow, 12).value = `Generated: ${new Date().toLocaleString()}   ·   ${APP_NAME} ${APP_VERSION}`;
+    ws.getCell(lastRow, 12).font = { italic: true, color: { argb: 'FF64748B' } };
+    ws.mergeCells(lastRow, 12, lastRow, 15);
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${project.name.replace(/\s+/g, '_')}_sheet.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  } catch (e) {
+    console.error('Excel sheet export failed:', e);
+    alert('Failed to export Excel sheet. Please try again.');
   }
 }
 

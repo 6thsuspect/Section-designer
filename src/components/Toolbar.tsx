@@ -16,6 +16,7 @@ interface ToolbarProps {
   onExportDXF: () => void;
   onExportMCT: () => void;
   onExportExcel: () => void;
+  onExportExcelSheet: () => void;
   onImportFile: () => void;
   showGrid: boolean;
   onToggleGrid: () => void;
@@ -38,7 +39,7 @@ interface ToolbarProps {
 
 export default function Toolbar({ 
   store, onSave, onLoad, cadEnabled = false, onToggleCad,
-  onExportJSON, onExportCSV, onExportPDF, onExportDetailedPDF, onExportDXF, onExportMCT, onExportExcel, onImportFile,
+  onExportJSON, onExportCSV, onExportPDF, onExportDetailedPDF, onExportDXF, onExportMCT, onExportExcel, onExportExcelSheet, onImportFile,
   showGrid, onToggleGrid, showNeutralAxes, onToggleNeutralAxes, osnap, onToggleOsnap, osnapLabels, onToggleOsnapLabels, onFitView, onOpenSettings, onOpenAbout, hasSection, hasGeometry,
   theme, onToggleTheme 
 }: ToolbarProps) {
@@ -166,6 +167,7 @@ export default function Toolbar({
         onExportDXF={onExportDXF}
         onExportMCT={onExportMCT}
         onExportExcel={onExportExcel}
+        onExportExcelSheet={onExportExcelSheet}
         onExportCSV={onExportCSV}
         onImportFile={onImportFile}
         disabled={!hasSection}

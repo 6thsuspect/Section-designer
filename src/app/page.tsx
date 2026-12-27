@@ -14,7 +14,7 @@ import SettingsDialog, { type AppSettings } from '@/components/SettingsDialog';
 import CustomShapeDialog from '@/components/CustomShapeDialog';
 import AboutDialog from '@/components/AboutDialog';
 import ImportDialog from '@/components/ImportDialog';
-import { downloadJSON, downloadCSV, exportPDF, exportDetailedPDF, downloadDXF, downloadMCT, exportExcel } from '@/engine/exporters';
+import { downloadJSON, downloadCSV, exportPDF, exportDetailedPDF, downloadDXF, downloadMCT, exportExcel, exportExcelSheet } from '@/engine/exporters';
 import { cadAllPoints } from '@/engine/cad';
 import { computeSectionProperties } from '@/engine/geometry';
 import type { Point, SectionProject, SectionComponent } from '@/engine/types';
@@ -305,6 +305,14 @@ export default function Home() {
     exportExcel(store.project, store.properties);
   }, [store.properties, store.project]);
 
+  const handleExportExcelSheet = useCallback(() => {
+    if (!store.properties) {
+      alert('No section properties to export. Add components first.');
+      return;
+    }
+    exportExcelSheet(store.properties, store.project);
+  }, [store.properties, store.project]);
+
   const handleImportProject = useCallback((project: SectionProject) => {
     store.setProject(project);
     // Fit from the imported geometry directly. Calling fitView here would use
@@ -522,6 +530,7 @@ export default function Home() {
         onExportDXF={handleExportDXF}
         onExportMCT={() => downloadMCT(store.project)}
         onExportExcel={handleExportExcel}
+        onExportExcelSheet={handleExportExcelSheet}
         onImportFile={() => setShowImport(true)}
         showGrid={showGrid}
         onToggleGrid={() => setShowGrid(!showGrid)}
