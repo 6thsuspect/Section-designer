@@ -727,15 +727,57 @@ function sectionPlasticScan(
   };
 
   const halfArea = geometricArea / 2;
+  // The equal-area (plastic) axis can be non-unique. When the section has a
+  // void — an open region with no material — the area on each side of the
+  // axis stays exactly A/2 across the whole void, so every axis position
+  // inside the void satisfies the equal-area condition. A naive bisection
+  // converges to an arbitrary void edge because of floating-point noise:
+  // area-left == A/2 compares as slightly *below* A/2, so `low` walks right
+  // through the entire void until material resumes. Detect the flat band and
+  // place the axis at the centroid (s = 0 in centroid-shifted coordinates),
+  // clamped to the band — deterministic and physically meaningful. For
+  // sections without a void the band collapses to the unique axis, so the
+  // result is unchanged.
+  const areaTol = Math.max(Math.abs(halfArea) * 1e-10, 1e-9);
+  const areaDev = (limit: number): number => momentsBelow(limit).area - halfArea;
+
+  // 1. Bisect to any point inside the flat band (area-left within tolerance).
   let low = minS;
   let high = maxS;
+  let x0 = (minS + maxS) / 2;
   for (let i = 0; i < 80; i += 1) {
     const middle = (low + high) / 2;
-    if (middle === low || middle === high) break;
-    if (momentsBelow(middle).area < halfArea) low = middle;
-    else high = middle;
+    if (middle === low || middle === high) { x0 = middle; break; }
+    const dev = areaDev(middle);
+    if (dev < -areaTol) low = middle;        // area-left < half
+    else if (dev > areaTol) high = middle;   // area-left > half
+    else { x0 = middle; break; }             // inside the flat band
   }
-  const axisPosition = (low + high) / 2;
+
+  // 2. Expand to the full flat band [flatLo, flatHi].
+  let flatLo = x0;
+  let flatHi = x0;
+  if (Math.abs(areaDev(x0)) <= areaTol) {
+    // left edge: smallest limit where area-left enters the half band
+    let lo = minS, hi = x0;
+    for (let i = 0; i < 80; i += 1) {
+      const mid = (lo + hi) / 2;
+      if (mid === lo || mid === hi) break;
+      if (areaDev(mid) < -areaTol) lo = mid; else hi = mid;
+    }
+    flatLo = hi;
+    // right edge: largest limit where area-left stays in the half band
+    let lo2 = x0, hi2 = maxS;
+    for (let i = 0; i < 80; i += 1) {
+      const mid = (lo2 + hi2) / 2;
+      if (mid === lo2 || mid === hi2) break;
+      if (areaDev(mid) <= areaTol) lo2 = mid; else hi2 = mid;
+    }
+    flatHi = lo2;
+  }
+
+  // 3. Place the axis at the centroid (s = 0), clamped to the flat band.
+  const axisPosition = Math.max(flatLo, Math.min(flatHi, 0));
   const below = momentsBelow(axisPosition);
   const aboveArea = geometricArea - below.area;
   const aboveFirstMoment = geometricFirstMoment - below.firstMomentS;
