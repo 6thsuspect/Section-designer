@@ -16,6 +16,8 @@ export interface AppSettings extends CanvasThemeSettings {
   fontSize: 'small' | 'medium' | 'large';
   dimensionFontScale: number;
   accentColor: string;
+  /** AutoCAD dimension text colour: 'auto' adapts to canvas background, or a hex colour. */
+  dimensionFontColor: 'auto' | string;
 }
 
 interface Props {
@@ -113,6 +115,31 @@ export default function SettingsDialog({ settings, onSettingsChange, onClose }: 
               <span>Small</span>
               <span>Large</span>
             </div>
+          </div>
+
+          {/* Dimension Font Colour */}
+          <div className="mb-5">
+            <label className="text-[11px] font-semibold uppercase mb-2 block" style={{ color: 'var(--text-muted)' }}>
+              Dimension Font Colour
+            </label>
+            <div className="flex items-center gap-2 mb-2">
+              <button
+                className={`py-1.5 px-3 rounded text-xs font-semibold ${settings.dimensionFontColor === 'auto' ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => updateSetting('dimensionFontColor', 'auto')}
+              >
+                Auto (match canvas)
+              </button>
+              {settings.dimensionFontColor !== 'auto' && (
+                <ColorRow
+                  label="Custom Colour"
+                  value={settings.dimensionFontColor}
+                  onChange={v => updateSetting('dimensionFontColor', v)}
+                />
+              )}
+            </div>
+            <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+              Auto uses white text on dark canvases and black on light. A custom colour overrides the automatic choice for all AutoCAD dimension text.
+            </p>
           </div>
 
           {/* Accent Color */}

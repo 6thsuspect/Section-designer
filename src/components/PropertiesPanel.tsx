@@ -727,7 +727,7 @@ function CombinedSectionInfo({ store, comp }: { store: StoreState; comp: Section
           <strong>{members.length}</strong> shape{members.length === 1 ? '' : 's'}
           {voids > 0 && <> with <strong>{voids}</strong> internal void{voids === 1 ? '' : 's'} (keyhole-joined)</>}
           {cutouts > 0 && <> and <strong>{cutouts}</strong> separate subtractive cut-out{cutouts === 1 ? '' : 's'}</>}.
-          {pieces > 1 && <> The remaining material forms <strong>{pieces}</strong> separate pieces (joined by zero-width bridges).</>}
+          {pieces > 1 && <> The combined section contains <strong>{pieces}</strong> distinct material regions (disconnected pieces assembled into one composite section).</>}
         </div>
         {cutouts > 0 && (
           <button

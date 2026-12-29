@@ -177,6 +177,16 @@ function polygonIxy(pts: Point[]): number {
 }
 
 function polygonProps(g: ComponentGeometry, pos: Point, rot: number): PrimitiveProps {
+  // Combined sections store exact material rings (outers CCW, voids CW).
+  // Disconnected pieces produce multiple outer rings; each contributes its own
+  // area, centroid and moments, combined via the parallel-axis theorem. The
+  // keyholed single polygon in `points` is used for rendering only — its
+  // integrals are skewed by the zero-width bridges and give wrong results
+  // for disconnected shapes.
+  if (g.rings && g.rings.length > 0) {
+    return ringsProps(g.rings, pos, rot);
+  }
+
   let pts = (g.points ?? []).map(p => ({ x: p.x + pos.x, y: p.y + pos.y }));
   if (rot !== 0) pts = pts.map(p => rotatePoint(p, rot, pos));
 
@@ -203,6 +213,87 @@ function polygonProps(g: ComponentGeometry, pos: Point, rot: number): PrimitiveP
   const Ixy_raw = polygonIxy(pts);
   const Ixy_c = Ixy_raw - area * centroid.x * centroid.y;
   return { area, Ix_local: Math.abs(Ix_c), Iy_local: Math.abs(Iy_c), Ixy_local: Ixy_c, cx: centroid.x, cy: centroid.y, outline: pts };
+}
+
+/**
+ * Composite properties of a ring set (outers CCW, voids CW). Each outer ring
+ * is treated as a polygon; its voids are subtracted. Outer rings that are not
+ * physically connected are summed independently so disconnected pieces
+ * contribute their full area, centroid and moments of inertia.
+ *
+ * Moments are accumulated as raw signed integrals about the origin (polygonIx
+ * etc. already carry the correct sign from the ring winding), then shifted to
+ * the composite centroid via the parallel-axis theorem.
+ */
+function ringsProps(rings: Point[][], pos: Point, rot: number): PrimitiveProps {
+  const transform = (p: Point) => {
+    let q = { x: p.x + pos.x, y: p.y + pos.y };
+    if (rot !== 0) q = rotatePoint(q, rot, pos);
+    return q;
+  };
+  const transformed = rings.map(r => r.map(transform));
+  // Separate outers (positive signed area) from voids (negative).
+  const outers = transformed.filter(r => polygonArea(r) > 0);
+  const voids = transformed.filter(r => polygonArea(r) < 0);
+
+  let totalArea = 0;
+  let sumAx = 0, sumAy = 0;
+  let Ix0 = 0, Iy0 = 0, Ixy0 = 0;
+  const outline: Point[] = [];
+
+  const addRing = (pts: Point[]) => {
+    const sa = polygonArea(pts);
+    const area = Math.abs(sa);
+    if (area < 1e-10) return;
+    const centroid = polygonCentroid(pts, sa);
+    // Use signed area (positive for CCW outers, negative for CW voids).
+    totalArea += sa;
+    sumAx += sa * centroid.x;
+    sumAy += sa * centroid.y;
+    // Raw moments about the origin carry the correct sign from winding.
+    Ix0 += polygonIx(pts);
+    Iy0 += polygonIy(pts);
+    Ixy0 += polygonIxy(pts);
+  };
+
+  for (const outer of outers) {
+    addRing(outer);
+    // Subtract voids that fall inside this outer.
+    for (const hole of voids) {
+      if (pointInRingLocal(hole[0], outer)) addRing(hole);
+    }
+  }
+
+  if (Math.abs(totalArea) < 1e-10) {
+    return { area: 0, Ix_local: 0, Iy_local: 0, Ixy_local: 0, cx: pos.x, cy: pos.y, outline };
+  }
+
+  const cx = sumAx / totalArea;
+  const cy = sumAy / totalArea;
+  // Shift moments from origin to centroid via parallel axis theorem.
+  const Ix_c = Ix0 - totalArea * cy * cy;
+  const Iy_c = Iy0 - totalArea * cx * cx;
+  const Ixy_c = Ixy0 - totalArea * cx * cy;
+  // Collect outer ring points for outline / extreme-fibre computations.
+  for (const outer of outers) outline.push(...outer);
+  return {
+    area: Math.abs(totalArea),
+    Ix_local: Math.abs(Ix_c),
+    Iy_local: Math.abs(Iy_c),
+    Ixy_local: Ixy_c,
+    cx, cy, outline,
+  };
+}
+
+function pointInRingLocal(point: Point, ring: Point[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i];
+    const b = ring[j];
+    if ((a.y > point.y) !== (b.y > point.y)
+      && point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
 }
 
 // ─── Structural section builders ──────────────────────────────────────────

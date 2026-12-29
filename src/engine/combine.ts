@@ -277,21 +277,30 @@ export function componentRenderRings(comp: SectionComponent): Point[][] | null {
 }
 
 function regionCentroid(rings: Point[][]): Point {
-  let a = 0;
-  let cx = 0;
-  let cy = 0;
+  // Compute the area-weighted centroid of all rings. Using the raw rings
+  // (rather than the keyholed polygon) avoids skew from the zero-width
+  // bridges that join disconnected pieces into a single boundary.
+  let totalArea = 0;
+  let sumAx = 0, sumAy = 0;
   for (const ring of rings) {
-    for (let i = 0; i < ring.length; i++) {
+    let a = 0, cx = 0, cy = 0;
+    const n = ring.length;
+    for (let i = 0; i < n; i++) {
       const p = ring[i];
-      const q = ring[(i + 1) % ring.length];
+      const q = ring[(i + 1) % n];
       const cross = p.x * q.y - q.x * p.y;
       a += cross;
       cx += (p.x + q.x) * cross;
       cy += (p.y + q.y) * cross;
     }
+    a /= 2;
+    if (Math.abs(a) < 1e-18) continue;
+    const c = { x: cx / (6 * a), y: cy / (6 * a) };
+    totalArea += a;
+    sumAx += a * c.x;
+    sumAy += a * c.y;
   }
-  a /= 2;
-  return Math.abs(a) < 1e-18 ? rings[0][0] : { x: cx / (6 * a), y: cy / (6 * a) };
+  return Math.abs(totalArea) < 1e-18 ? rings[0][0] : { x: sumAx / totalArea, y: sumAy / totalArea };
 }
 
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -349,14 +358,9 @@ export function combineComponents(
     return { ok: false, error: 'The boolean union failed for the selected geometry.' };
   }
   if (union.length === 0) return { ok: false, error: 'The selected shapes have no area to combine.' };
-  // Previously combined sections may already consist of several pieces.
-  const existingPieces = additive.reduce((sum, member) => sum + (member.combinedFrom ? combinedPieceCount(member) : 0), 0);
-  if (union.length > 1 && union.length > existingPieces) {
-    return {
-      ok: false,
-      error: `The selected additive shapes form ${union.length} separate pieces. Shapes must be connected — overlapping or sharing an edge — to form one closed section (OSNAP helps place them exactly).`,
-    };
-  }
+  // Disconnected additive shapes are allowed: the combined section stores all
+  // source members in `combinedFrom` and the union's rings in `geometry.rings`.
+  // Properties are computed per-ring so disconnected pieces contribute correctly.
 
   const removal = removeOverlaps(union, subtractive);
   if (!removal.ok) return removal;
