@@ -168,9 +168,9 @@ export function sheetPropertyGroups(
     {
       title: 'Second moments of area',
       rows: [
-        { symbol: 'I', sub: 'y', description: 'About centroidal Y', value: p.Ix, unit, power: 4 },
-        { symbol: 'I', sub: 'z', description: 'About centroidal Z', value: p.Iy, unit, power: 4 },
-        { symbol: 'I', sub: 'yz', description: 'Product of inertia', value: p.Ixy, unit, power: 4 },
+        { symbol: 'I', sub: 'x', description: 'About centroidal X axis', value: p.Ix, unit, power: 4 },
+        { symbol: 'I', sub: 'y', description: 'About centroidal Y axis', value: p.Iy, unit, power: 4 },
+        { symbol: 'I', sub: 'xy', description: 'Product of inertia', value: p.Ixy, unit, power: 4 },
         { symbol: 'I', sub: 'u', description: 'Principal, major', value: p.Iu, unit, power: 4 },
         { symbol: 'I', sub: 'v', description: 'Principal, minor', value: p.Iv, unit, power: 4 },
         { symbol: 'a', greek: true, description: 'Principal axis angle', value: p.principalAngle, unit: '°' },
@@ -180,8 +180,8 @@ export function sheetPropertyGroups(
     {
       title: 'Radii of gyration',
       rows: [
-        { symbol: 'i', sub: 'y', description: 'About Y', value: p.rx, unit },
-        { symbol: 'i', sub: 'z', description: 'About Z', value: p.ry, unit },
+        { symbol: 'i', sub: 'x', description: 'About X', value: p.rx, unit },
+        { symbol: 'i', sub: 'y', description: 'About Y', value: p.ry, unit },
         { symbol: 'i', sub: 'u', description: 'About U', value: p.iu, unit },
         { symbol: 'i', sub: 'v', description: 'About V', value: p.iv, unit },
       ],
