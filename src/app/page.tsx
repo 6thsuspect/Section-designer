@@ -31,6 +31,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   fontSize: 'medium',
   dimensionFontScale: 1.5,
   accentColor: '#3b82f6',
+  dimensionFontColor: 'auto',
   ...DEFAULT_CANVAS_THEME,
 };
 
@@ -607,6 +608,7 @@ export default function Home() {
               viewBox={viewBox}
               setViewBox={setViewBox}
               dimensionFontScale={settings.dimensionFontScale}
+              dimensionFontColor={settings.dimensionFontColor}
               palette={canvasPalette}
               cad={cadEnabled ? cad : undefined}
             />

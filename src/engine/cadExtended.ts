@@ -138,8 +138,7 @@ function offset(
       component.locked ||
       !component.visible ||
       component.combinedFrom ||
-      component.parentId ||
-      component.geometry.boltDeductions
+      component.parentId
     )
       throw new Error('Select an unlocked, unassociated circle or rectangle.');
     if (!['circle', 'rectangle'].includes(component.type))

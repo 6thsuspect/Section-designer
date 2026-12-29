@@ -3,7 +3,7 @@ import { stretchPlateComponents } from './cadStretchGeometry';
 import { cadPathPoints, sameCadPoint } from './cadPath';
 import { inStretchArea, validateStretchPolygon, type CadStretchArea } from './cadStretchArea';
 import { CAD_EXTENDED_COMMANDS } from './cadExtendedCatalog';
-import type { Point, SectionComponent, SectionProject, LengthUnit } from './types';
+import type { Point, SectionComponent, SectionProject, LengthUnit, BoltDeductionConfig } from './types';
 import { computeComponentProps, segmentsIntersect, pointInRect } from './geometry';
 import {
   combinedMembersInWorld,
@@ -457,6 +457,22 @@ export function cadCreate(
       : project.drawingEntities,
   });
 }
+/**
+ * Scale a bolt-deduction config's distances by a factor so the hole pattern
+ * stays proportional to the plate when the plate is scaled. The count and
+ * reference are left unchanged.
+ */
+function scaleBoltDeductions(config: BoltDeductionConfig, factor: number): BoltDeductionConfig {
+  return {
+    ...config,
+    diameter: config.diameter * factor,
+    spacing: config.spacing * factor,
+    edgeDistance: config.edgeDistance !== undefined ? config.edgeDistance * factor : undefined,
+    edge2Distance: config.edge2Distance !== undefined ? config.edge2Distance * factor : undefined,
+    spacings: config.spacings?.map((s) => s * factor),
+  };
+}
+
 /** Explicit engineering conversion: validate a path, then create one structural boundary. */
 export function cadSectionBoundary(project: SectionProject, points: Point[]): SectionProject {
   const path = cadCreate(
@@ -504,7 +520,12 @@ export function transformCadSelection(
     return { x: a.x + r * Math.cos(angle), y: a.y + r * Math.sin(angle) };
   };
   const selected = project.components.filter((c) => ids.includes(c.id) && !c.locked);
-  if (selected.some((c) => c.parentId || c.geometry.boltDeductions))
+  // Parent plates carrying bolt deductions can be transformed freely: their
+  // managed deduction children are locked (excluded above) and are regenerated
+  // from the parent's new position/rotation/dimensions by synchronizeBoltDeductions
+  // on the next project commit, so they follow automatically. Only deduction
+  // children (parentId) are blocked from direct CAD transforms.
+  if (selected.some((c) => c.parentId))
     throw new Error(
       'Associated bolt deductions must be edited with the existing component tools first.',
     );
@@ -516,10 +537,15 @@ export function transformCadSelection(
   const changed = selected.map((c) => {
     if (c.combinedFrom) {
       const sources = combinedMembersInWorld(c);
-      if (sources.some((member) => member.parentId || member.geometry.boltDeductions))
-        throw new Error(
-          'Associated bolt deductions must be edited with the existing component tools first.',
-        );
+      // Separate source plates from their managed bolt-deduction children.
+      // Deduction children are locked (excluded from direct selection) but are
+      // stored in combinedFrom so the boolean union subtracts the holes. They
+      // must be transformed alongside their parent plate so the rebuilt union
+      // keeps the holes in the correct position.
+      const plates = sources.filter((member) => !member.parentId);
+      const deductions = sources.filter(
+        (member) => member.parentId && member.associationKind === 'bolt-deduction',
+      );
       if (!sameComponentMaterial(c, rebuildCombinedComponent(c, sources)))
         throw new Error(
           'Combined boundary has independent edits; uncombine its source plates before transforming.',
@@ -527,7 +553,7 @@ export function transformCadSelection(
       // A common world origin keeps shared polygon vertices bit-identical during
       // rotation; rotating each plate around a different local origin can leave
       // tiny cracks that make boolean union fail on coincident edges.
-      const members = sources.map((member) => {
+      const members = plates.map((member) => {
         if (
           name !== 'ROTATE' ||
           member.combinedFrom ||
@@ -552,9 +578,38 @@ export function transformCadSelection(
         name,
         values,
       );
-      const changedMembers = copy
+      const changedPlates = copy
         ? transformed.components.filter((member) => !sourceIds.has(member.id))
         : transformed.components;
+      // Transform the deduction children with the same geometric map so the
+      // holes follow their parent plate. The map function already handles
+      // MOVE, COPY, ROTATE, SCALE and MIRROR position transforms.
+      const rotateAngle = name === 'ROTATE' ? (values[1] as number) : 0;
+      const scaleFactor = name === 'SCALE' ? (values[1] as number) : 1;
+      const changedDeductions = deductions.map((child) => {
+        const pos = map(child.position);
+        if (name === 'MOVE' || name === 'COPY') return { ...child, position: pos };
+        if (name === 'ROTATE') return { ...child, position: pos, rotation: child.rotation + rotateAngle };
+        if (name === 'SCALE') {
+          const g = child.geometry as Record<string, unknown>;
+          const scaledGeom: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(g)) {
+            if (typeof v === 'number') scaledGeom[k] = v * scaleFactor;
+            else if (Array.isArray(v)) {
+              scaledGeom[k] = v.map((item) =>
+                Array.isArray(item)
+                  ? item.map((p) => (typeof p === 'number' ? p * scaleFactor : p))
+                  : item,
+              );
+            } else scaledGeom[k] = v;
+          }
+          return { ...child, position: pos, geometry: scaledGeom as typeof child.geometry };
+        }
+        // MIRROR
+        const newRotation = ((2 * theta - (child.rotation * Math.PI) / 180) * 180) / Math.PI;
+        return { ...child, position: pos, rotation: newRotation };
+      });
+      const changedMembers = [...changedPlates, ...changedDeductions];
       return rebuildCombinedComponent({ ...c, id: copy ? id() : c.id }, changedMembers);
     }
     if (c.type === 'triangle' && name === 'ROTATE') {
@@ -586,7 +641,21 @@ export function transformCadSelection(
       if (geometry.vertices)
         geometry.vertices = geometry.vertices.map(scalePoint) as [Point, Point, Point];
       if (geometry.rings) geometry.rings = geometry.rings.map((r) => r.map(scalePoint));
+      if (geometry.boltDeductions)
+        geometry.boltDeductions = scaleBoltDeductions(geometry.boltDeductions, factor);
       return { ...c, position: map(c.position), geometry };
+    }
+    // Mirroring a rectangle keeps it a rectangle: the centre maps via the
+    // reflection and the rotation becomes 2θ − φ. Preserving the analytic type
+    // keeps the bolt-deduction config (and its children, regenerated by sync).
+    if (name === 'MIRROR' && c.type === 'rectangle') {
+      const newRotation = ((2 * theta - (c.rotation * Math.PI) / 180) * 180) / Math.PI;
+      return {
+        ...c,
+        id: copy ? id() : c.id,
+        position: map(c.position),
+        rotation: newRotation,
+      };
     }
     const rings = componentWorldRings(c).map((r) => {
       const transformed = r.map(map);

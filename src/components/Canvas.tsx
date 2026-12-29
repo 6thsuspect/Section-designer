@@ -32,7 +32,7 @@ const CG_HOVER_PX = 12;
 
 import { computeCgDimensions, isNearCg, type CgDimensions } from '@/engine/cgDimensions';
 import { computeGuides, findAlignment, guideFeatures, hoverSource, referenceFeatures, translateFeatures, type Guide, type GuideFeatures, type RefFeatures } from '@/engine/guides';
-import { resolveCanvasPalette, DEFAULT_CANVAS_THEME, type CanvasPalette } from '@/engine/canvasTheme';
+import { resolveCanvasPalette, resolveDimensionFontColor, DEFAULT_CANVAS_THEME, type CanvasPalette } from '@/engine/canvasTheme';
 
 const DEFAULT_PALETTE = resolveCanvasPalette(DEFAULT_CANVAS_THEME);
 
@@ -49,6 +49,8 @@ interface Props {
   viewBox: { x: number; y: number; w: number; h: number };
   setViewBox: React.Dispatch<React.SetStateAction<{ x: number; y: number; w: number; h: number }>>;
   dimensionFontScale: number;
+  /** AutoCAD dimension text colour setting: 'auto' or a hex colour. */
+  dimensionFontColor?: 'auto' | string;
   /** Canvas colour theme (presentation only). */
   palette?: CanvasPalette;
 }
@@ -135,8 +137,9 @@ function positiveAxisLabelPoint(
 
 type SelectionRect = { x0: number; y0: number; x1: number; y1: number; mode: 'window' | 'crossing'; additive: boolean } | null;
 
-export default function Canvas({ store, showGrid, showNeutralAxes, osnap, osnapLabels = true, viewBox, setViewBox, dimensionFontScale, palette: paletteProp, cad }: Props) {
+export default function Canvas({ store, showGrid, showNeutralAxes, osnap, osnapLabels = true, viewBox, setViewBox, dimensionFontScale, dimensionFontColor = 'auto', palette: paletteProp, cad }: Props) {
   const palette = paletteProp ?? DEFAULT_PALETTE;
+  const dimensionColor = resolveDimensionFontColor(dimensionFontColor, palette.background);
   const svgRef = useRef<SVGSVGElement>(null);
   const draftDrag = useRef<{ id: string; start: Point; delta: Point } | null>(null);
   const [draftDelta, setDraftDelta] = useState<Point & { id?: string }>({ x: 0, y: 0 });
@@ -810,7 +813,7 @@ export default function Canvas({ store, showGrid, showNeutralAxes, osnap, osnapL
             }} style={{ cursor: 'move' }}>
               {entity.kind === 'text' ? <g transform={`translate(${points[0].x},${points[0].y}) rotate(${entity.textRotation ?? 0})`}>
                 <text transform="scale(1,-1)" fontSize={entity.textHeight ?? 10} fontFamily="monospace" fill={color}>{(entity.text ?? '').split('\n').map((line, i) => <tspan key={i} x={0} dy={i ? (entity.textHeight ?? 10) * 1.2 : 0}>{line || ' '}</tspan>)}</text>
-              </g> : entity.kind === 'dimension' ? <CadDimension entity={{ ...entity, points }} px={pxNow} color={color} /> : entity.kind === 'point' ? <circle cx={points[0].x} cy={points[0].y} r={viewBox.w * 0.004} fill={color} /> : <>
+              </g> : entity.kind === 'dimension' ? <CadDimension entity={{ ...entity, points }} px={pxNow} color={dimensionColor} /> : entity.kind === 'point' ? <circle cx={points[0].x} cy={points[0].y} r={viewBox.w * 0.004} fill={color} /> : <>
                 {cadFilledRegions.get(entity.id) && <polygon data-testid="cad-filled-region" data-entity-id={entity.id} data-area={cadFilledRegions.get(entity.id)!.area} points={anchors.map(p => `${p.x},${p.y}`).join(' ')} fill={store.selectedIds.includes(entity.id) ? palette.previewFill : palette.addFill} stroke="none" />}
                 <polyline points={points.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke="transparent" strokeWidth={viewBox.w * 0.012} />
                 <polyline points={points.map(p => `${p.x},${p.y}`).join(' ')} fill="none" stroke={color} strokeWidth={viewBox.w * 0.0015} pointerEvents="none" />
@@ -835,7 +838,7 @@ export default function Canvas({ store, showGrid, showNeutralAxes, osnap, osnapL
               {cad.hover.x.toFixed(3)}, {cad.hover.y.toFixed(3)}{cad.base ? ` · Δ ${Math.hypot(cad.hover.x - cad.base.x, cad.hover.y - cad.base.y).toFixed(3)}` : ''}
             </text>
           </g>}
-          {cad?.dimensionPreview && <g pointerEvents="none"><CadDimension entity={cad.dimensionPreview} px={pxNow} color="#38bdf8" /></g>}
+          {cad?.dimensionPreview && <g pointerEvents="none"><CadDimension entity={cad.dimensionPreview} px={pxNow} color={dimensionColor} /></g>}
           {/* Components */}
           {store.project.components.filter(c => c.visible).map(comp => (
             <ComponentRenderer
@@ -1403,17 +1406,10 @@ function GuideLayer({ guides, px, color, halo, units, showLabels = true }: {
         const tickPath = `M ${foot.x + back * ux * tick} ${foot.y + back * uy * tick} `
           + `L ${foot.x + back * ux * tick + nx * tick} ${foot.y + back * uy * tick + ny * tick} `
           + `L ${foot.x + nx * tick} ${foot.y + ny * tick}`;
-        const label = isAlign ? `${g.kind === 'align-x' ? '⇕' : '⇔'} ${fmt(g.distance)}` : `⊥ ${fmt(g.distance)} ${units}`;
+        const label = isAlign ? `${fmt(g.distance)}` : `${fmt(g.distance)} ${units}`;
         return (
           <g key={i} data-guide-kind={g.kind}>
             <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={color} strokeWidth={sw} strokeDasharray={dash} />
-            {g.kind === 'perp' && <path d={tickPath} fill="none" stroke={color} strokeWidth={sw * 0.9} />}
-            {/* Reference marker (×) and source marker (○) */}
-            <path
-              d={`M ${g.to.x - 4 * px} ${g.to.y - 4 * px} L ${g.to.x + 4 * px} ${g.to.y + 4 * px} M ${g.to.x - 4 * px} ${g.to.y + 4 * px} L ${g.to.x + 4 * px} ${g.to.y - 4 * px}`}
-              stroke={color} strokeWidth={sw * 1.3}
-            />
-            <circle cx={g.from.x} cy={g.from.y} r={3 * px} fill="none" stroke={color} strokeWidth={sw * 1.2} />
             {showLabels && <text
               data-osnap-dim
               x={mid.x}

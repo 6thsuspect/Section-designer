@@ -173,14 +173,26 @@ export function useCad(options: CadOptions) {
     } else if (name === 'ERASE') {
       const ids = s.selectedIds;
       if (!ids.length) throw new Error('Select objects first.');
-      if (p.components.some((c) => ids.includes(c.id) && (c.combinedFrom || c.parentId)))
+      const idSet = new Set(ids);
+      // Block erasing associated children (bolt deductions, combined cut-outs)
+      // directly — those use the Delete / Delete Cutout tools. Parent
+      // components (including combined sections) can be erased; their
+      // associated children are removed automatically.
+      if (p.components.some((c) => idSet.has(c.id) && c.parentId && !c.combinedFrom))
         throw new Error(
           'Use the existing Delete / Delete Cutout tools for associated components.',
         );
+      // Collect associated children of any erased component so they are
+      // removed together (they reference the parent via parentId).
+      const childIds = new Set<string>();
+      for (const comp of p.components) {
+        if (comp.parentId && idSet.has(comp.parentId)) childIds.add(comp.id);
+      }
+      const eraseSet = new Set<string>([...idSet, ...childIds]);
       commit({
         ...p,
-        components: p.components.filter((c) => !ids.includes(c.id) || c.locked),
-        drawingEntities: drafts.filter((e) => !ids.includes(e.id)),
+        components: p.components.filter((c) => !eraseSet.has(c.id) || c.locked),
+        drawingEntities: drafts.filter((e) => !eraseSet.has(e.id)),
       });
       s.selectComponents([]);
     } else if (name === 'BOUNDARY') {
@@ -493,11 +505,14 @@ export function useCad(options: CadOptions) {
         !!target && (target.matches('input,textarea,select') || target.isContentEditable);
       const inCad = !!target?.closest('[data-cad-ui]');
       if (editing && !inCad) return;
-      if (inCad && (e.ctrlKey || e.metaKey) && ['s', 'o'].includes(e.key.toLowerCase())) {
+      if (inCad && (e.ctrlKey || e.metaKey) && ['s', 'o', 'z', 'y'].includes(e.key.toLowerCase())) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (e.key.toLowerCase() === 's') current.current.save();
-        else current.current.open();
+        const k = e.key.toLowerCase();
+        if (k === 's') current.current.save();
+        else if (k === 'o') current.current.open();
+        else if (k === 'z') current.current.store.undo();
+        else if (k === 'y') current.current.store.redo();
         return;
       }
       if (['F3', 'F7', 'F8', 'F10'].includes(e.key) && !e.shiftKey) {

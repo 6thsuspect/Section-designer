@@ -582,10 +582,17 @@ function mkComp(geometry: SectionComponent['geometry'], type: SectionComponent['
     check('keyhole boundary signed area', Math.abs(signedArea(box.geometry.points!)), A, 1e-9);
   }
 
-  // Disconnected shapes are rejected.
+  // Disconnected shapes are now allowed: the combined section stores all
+  // source members and the keyholed polygon correctly represents the net
+  // material of each disconnected piece.
   const far = { ...at(mkComp({ width: 10, height: 10 }), 500, 500), id: 'far' };
-  const bad = combineComponents([a, far], ['a', 'far'], 'x');
-  checkTrue('disconnected shapes rejected', !bad.ok && /separate pieces/.test(bad.error));
+  const farOut = combineComponents([a, far], ['a', 'far'], 'x');
+  checkTrue('disconnected shapes combine ok', farOut.ok, farOut.ok ? '' : farOut.error);
+  if (farOut.ok) {
+    const farProps = computeSectionProperties(farOut.components).props;
+    check('disconnected combined area', farProps.area, 100 * 100 + 10 * 10, 1e-9);
+    checkTrue('disconnected combined has source members', farOut.components[0].combinedFrom?.length === 2);
+  }
 
   // Nested: combine a combined section again, then uncombine one level.
   if (ov.ok) {

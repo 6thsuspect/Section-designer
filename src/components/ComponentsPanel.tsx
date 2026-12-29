@@ -99,7 +99,7 @@ export default function ComponentsPanel({ store, onOpenCustomShape, onEditCoordi
             <button
               className="btn btn-primary w-full text-xs"
               onClick={() => setCombineError(store.combineShapes(store.selectedIds))}
-              title="Merge the selected connected/overlapping shapes into one closed-coordinate section; overlapping subtract/cut-out portions are removed from the material"
+              title="Merge the selected additive shapes into one composite section; each shape keeps its own geometry and the combined section accounts for all components"
             >
               ⊕ Combine {store.selectedIds.length} Shapes
             </button>

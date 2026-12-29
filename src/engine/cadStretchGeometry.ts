@@ -237,8 +237,16 @@ export function stretchPlateComponents(
     const selected = points.some(inside);
     const addedJunctions = rings.some((ring, i) => ring.length !== node.rings[i].length);
     if (!selected && (!addedJunctions || !active.has(node))) return c;
-    if (c.parentId || c.geometry.boltDeductions)
+    // Full-plate STRETCH (every point inside) is a move: the managed deduction
+    // children follow via synchronizeBoltDeductions. Partial stretch would
+    // convert the rectangle to a polygon and drop the bolt-deduction config,
+    // so it is blocked for plates carrying deductions.
+    if (c.parentId)
       throw new Error('Use existing tools for associated bolt deductions.');
+    if (c.geometry.boltDeductions && !(points.every(inside) && !addedJunctions))
+      throw new Error(
+        'Partial STRETCH is not supported on plates with bolt deductions; enclose the plate fully to move it.',
+      );
     if (selected) count++;
     if (points.every(inside) && !addedJunctions) return { ...c, position: move(c.position) };
     if (!polygonal(c))

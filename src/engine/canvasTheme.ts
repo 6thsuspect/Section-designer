@@ -207,6 +207,19 @@ export function resolveCanvasPalette(settings: CanvasThemeSettings): CanvasPalet
 }
 
 /**
+ * Resolve the effective AutoCAD dimension text colour.
+ * 'auto' picks white on dark canvases and black on light canvases for
+ * maximum contrast; a hex colour is returned unchanged.
+ */
+export function resolveDimensionFontColor(
+  setting: 'auto' | string,
+  background: string,
+): string {
+  if (setting !== 'auto') return setting;
+  return luminance(background) > 0.4 ? '#1e293b' : '#f1f5f9';
+}
+
+/**
  * Sanitise persisted canvas-theme settings (unknown theme ids, malformed
  * colours and out-of-range opacity fall back to defaults).
  */
