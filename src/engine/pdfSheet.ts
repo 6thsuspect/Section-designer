@@ -159,8 +159,8 @@ export function sheetPropertyGroups(
       title: 'Geometry',
       rows: [
         { symbol: 'A', description: 'Area', value: p.area, unit, power: 2 },
-        { symbol: 'y', sub: 'c', description: 'Centroid, Y', value: p.centroidX, unit },
-        { symbol: 'z', sub: 'c', description: 'Centroid, Z', value: p.centroidY, unit },
+        { symbol: 'y', sub: 'M', description: 'Centroid, Y', value: p.centroidX, unit },
+        { symbol: 'z', sub: 'M', description: 'Centroid, Z', value: p.centroidY, unit },
         { symbol: 'b', description: 'Overall width', value: envelope?.width ?? p.xMax - p.xMin, unit },
         { symbol: 'h', description: 'Overall height', value: envelope?.height ?? p.yMax - p.yMin, unit },
       ],
@@ -189,28 +189,28 @@ export function sheetPropertyGroups(
     {
       title: 'Elastic section moduli',
       rows: [
-        { symbol: 'W', sub: 'y,top', description: 'About Y, top fibre', value: p.Zx_top, unit, power: 3 },
-        { symbol: 'W', sub: 'y,bot', description: 'About Y, bottom fibre', value: p.Zx_bottom, unit, power: 3 },
-        { symbol: 'W', sub: 'z,left', description: 'About Z, left fibre', value: p.Zy_left, unit, power: 3 },
-        { symbol: 'W', sub: 'z,right', description: 'About Z, right fibre', value: p.Zy_right, unit, power: 3 },
-        { symbol: 'W', sub: 'u', description: 'About U (min.)', value: Math.min(p.WuP, p.WuM), unit, power: 3 },
-        { symbol: 'W', sub: 'v', description: 'About V (min.)', value: Math.min(p.WvP, p.WvM), unit, power: 3 },
+        { symbol: 'Zx (top)', description: 'About Y, top fibre', value: p.Zx_top, unit, power: 3 },
+        { symbol: 'Zx (bottom)', description: 'About Y, bottom fibre', value: p.Zx_bottom, unit, power: 3 },
+        { symbol: 'Zy (left)', description: 'About Z, left fibre', value: p.Zy_left, unit, power: 3 },
+        { symbol: 'Zy (right)', description: 'About Z, right fibre', value: p.Zy_right, unit, power: 3 },
+        { symbol: 'Wu', description: 'About U (min.)', value: Math.min(p.WuP, p.WuM), unit, power: 3 },
+        { symbol: 'Wv', description: 'About V (min.)', value: Math.min(p.WvP, p.WvM), unit, power: 3 },
       ],
     },
     {
       title: 'Plastic section moduli',
       rows: [
-        { symbol: 'W', sub: 'pl,u', description: 'About U', value: p.Wplu, unit, power: 3 },
-        { symbol: 'W', sub: 'pl,v', description: 'About V', value: p.Wplv, unit, power: 3 },
+        { symbol: 'Wpl,u', description: 'About U', value: p.Wplu, unit, power: 3 },
+        { symbol: 'Wpl,v', description: 'About V', value: p.Wplv, unit, power: 3 },
       ],
     },
     {
       title: 'Extreme fibres (from centroid)',
       rows: [
-        { symbol: 'z', sub: 'top', description: 'To top edge', value: p.yMax, unit },
-        { symbol: 'z', sub: 'bot', description: 'To bottom edge', value: Math.abs(p.yMin), unit },
-        { symbol: 'y', sub: 'left', description: 'To left edge', value: Math.abs(p.xMin), unit },
-        { symbol: 'y', sub: 'right', description: 'To right edge', value: p.xMax, unit },
+        { symbol: 'y max', description: 'To top edge', value: p.yMax, unit },
+        { symbol: 'y min', description: 'To bottom edge', value: Math.abs(p.yMin), unit },
+        { symbol: 'x min', description: 'To left edge', value: Math.abs(p.xMin), unit },
+        { symbol: 'x max', description: 'To right edge', value: p.xMax, unit },
       ],
     },
   ];
