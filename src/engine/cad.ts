@@ -537,10 +537,15 @@ export function transformCadSelection(
   const changed = selected.map((c) => {
     if (c.combinedFrom) {
       const sources = combinedMembersInWorld(c);
-      if (sources.some((member) => member.parentId))
-        throw new Error(
-          'Associated bolt deductions must be edited with the existing component tools first.',
-        );
+      // Separate source plates from their managed bolt-deduction children.
+      // Deduction children are locked (excluded from direct selection) but are
+      // stored in combinedFrom so the boolean union subtracts the holes. They
+      // must be transformed alongside their parent plate so the rebuilt union
+      // keeps the holes in the correct position.
+      const plates = sources.filter((member) => !member.parentId);
+      const deductions = sources.filter(
+        (member) => member.parentId && member.associationKind === 'bolt-deduction',
+      );
       if (!sameComponentMaterial(c, rebuildCombinedComponent(c, sources)))
         throw new Error(
           'Combined boundary has independent edits; uncombine its source plates before transforming.',
@@ -548,7 +553,7 @@ export function transformCadSelection(
       // A common world origin keeps shared polygon vertices bit-identical during
       // rotation; rotating each plate around a different local origin can leave
       // tiny cracks that make boolean union fail on coincident edges.
-      const members = sources.map((member) => {
+      const members = plates.map((member) => {
         if (
           name !== 'ROTATE' ||
           member.combinedFrom ||
@@ -573,9 +578,38 @@ export function transformCadSelection(
         name,
         values,
       );
-      const changedMembers = copy
+      const changedPlates = copy
         ? transformed.components.filter((member) => !sourceIds.has(member.id))
         : transformed.components;
+      // Transform the deduction children with the same geometric map so the
+      // holes follow their parent plate. The map function already handles
+      // MOVE, COPY, ROTATE, SCALE and MIRROR position transforms.
+      const rotateAngle = name === 'ROTATE' ? (values[1] as number) : 0;
+      const scaleFactor = name === 'SCALE' ? (values[1] as number) : 1;
+      const changedDeductions = deductions.map((child) => {
+        const pos = map(child.position);
+        if (name === 'MOVE' || name === 'COPY') return { ...child, position: pos };
+        if (name === 'ROTATE') return { ...child, position: pos, rotation: child.rotation + rotateAngle };
+        if (name === 'SCALE') {
+          const g = child.geometry as Record<string, unknown>;
+          const scaledGeom: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(g)) {
+            if (typeof v === 'number') scaledGeom[k] = v * scaleFactor;
+            else if (Array.isArray(v)) {
+              scaledGeom[k] = v.map((item) =>
+                Array.isArray(item)
+                  ? item.map((p) => (typeof p === 'number' ? p * scaleFactor : p))
+                  : item,
+              );
+            } else scaledGeom[k] = v;
+          }
+          return { ...child, position: pos, geometry: scaledGeom as typeof child.geometry };
+        }
+        // MIRROR
+        const newRotation = ((2 * theta - (child.rotation * Math.PI) / 180) * 180) / Math.PI;
+        return { ...child, position: pos, rotation: newRotation };
+      });
+      const changedMembers = [...changedPlates, ...changedDeductions];
       return rebuildCombinedComponent({ ...c, id: copy ? id() : c.id }, changedMembers);
     }
     if (c.type === 'triangle' && name === 'ROTATE') {
