@@ -505,11 +505,14 @@ export function useCad(options: CadOptions) {
         !!target && (target.matches('input,textarea,select') || target.isContentEditable);
       const inCad = !!target?.closest('[data-cad-ui]');
       if (editing && !inCad) return;
-      if (inCad && (e.ctrlKey || e.metaKey) && ['s', 'o'].includes(e.key.toLowerCase())) {
+      if (inCad && (e.ctrlKey || e.metaKey) && ['s', 'o', 'z', 'y'].includes(e.key.toLowerCase())) {
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (e.key.toLowerCase() === 's') current.current.save();
-        else current.current.open();
+        const k = e.key.toLowerCase();
+        if (k === 's') current.current.save();
+        else if (k === 'o') current.current.open();
+        else if (k === 'z') current.current.store.undo();
+        else if (k === 'y') current.current.store.redo();
         return;
       }
       if (['F3', 'F7', 'F8', 'F10'].includes(e.key) && !e.shiftKey) {
