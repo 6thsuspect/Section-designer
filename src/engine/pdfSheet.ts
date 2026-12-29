@@ -189,10 +189,10 @@ export function sheetPropertyGroups(
     {
       title: 'Elastic section moduli',
       rows: [
-        { symbol: 'Zx (top)', description: 'About Y, top fibre', value: p.Zx_top, unit, power: 3 },
-        { symbol: 'Zx (bottom)', description: 'About Y, bottom fibre', value: p.Zx_bottom, unit, power: 3 },
-        { symbol: 'Zy (left)', description: 'About Z, left fibre', value: p.Zy_left, unit, power: 3 },
-        { symbol: 'Zy (right)', description: 'About Z, right fibre', value: p.Zy_right, unit, power: 3 },
+        { symbol: 'Zx (top)', description: 'About X, top fibre', value: p.Zx_top, unit, power: 3 },
+        { symbol: 'Zx (bottom)', description: 'About X, bottom fibre', value: p.Zx_bottom, unit, power: 3 },
+        { symbol: 'Zy (left)', description: 'About Y, left fibre', value: p.Zy_left, unit, power: 3 },
+        { symbol: 'Zy (right)', description: 'About Y, right fibre', value: p.Zy_right, unit, power: 3 },
         { symbol: 'Wu', description: 'About U (min.)', value: Math.min(p.WuP, p.WuM), unit, power: 3 },
         { symbol: 'Wv', description: 'About V (min.)', value: Math.min(p.WvP, p.WvM), unit, power: 3 },
       ],
