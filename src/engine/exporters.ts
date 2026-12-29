@@ -139,9 +139,9 @@ export function exportCSV(props: SectionProperties, project: SectionProject): st
   lines.push('Property,Value,Unit');
   lines.push(`Section Name,"${project.name}",`);
   lines.push(`Units,,${project.units}`);
-  lines.push(`Area,${props.area},${project.units}²`);
-  lines.push(`Centroid X,${props.centroidX},${project.units}`);
-  lines.push(`Centroid Y,${props.centroidY},${project.units}`);
+  lines.push(`A,${props.area},${project.units}²`);
+  lines.push(`yM,${props.centroidX},${project.units}`);
+  lines.push(`zM,${props.centroidY},${project.units}`);
   lines.push(`Ix,${props.Ix},${project.units}⁴`);
   lines.push(`Iy,${props.Iy},${project.units}⁴`);
   lines.push(`Ixy,${props.Ixy},${project.units}⁴`);
@@ -153,23 +153,23 @@ export function exportCSV(props: SectionProperties, project: SectionProject): st
   lines.push(`Zy (right),${props.Zy_right},${project.units}³`);
   lines.push(`Imax,${props.Imax},${project.units}⁴`);
   lines.push(`Imin,${props.Imin},${project.units}⁴`);
-  lines.push(`Principal Angle,${props.principalAngle},degrees`);
+  lines.push(`α,${props.principalAngle},degrees`);
   // Extended properties (Y-Z user axes / U-V principal axes)
-  lines.push(`It (St. Venant),${props.It},${project.units}⁴`);
+  lines.push(`It,${props.It},${project.units}⁴`);
   lines.push(`Iu,${props.Iu},${project.units}⁴`);
   lines.push(`Iv,${props.Iv},${project.units}⁴`);
   lines.push(`iu,${props.iu},${project.units}`);
   lines.push(`iv,${props.iv},${project.units}`);
-  lines.push(`Wu (+),${props.WuP},${project.units}³`);
-  lines.push(`Wu (-),${props.WuM},${project.units}³`);
-  lines.push(`Wv (+),${props.WvP},${project.units}³`);
-  lines.push(`Wv (-),${props.WvM},${project.units}³`);
+  lines.push(`Wu+,${props.WuP},${project.units}³`);
+  lines.push(`Wu−,${props.WuM},${project.units}³`);
+  lines.push(`Wv+,${props.WvP},${project.units}³`);
+  lines.push(`Wv−,${props.WvM},${project.units}³`);
   lines.push(`Wpl,u,${props.Wplu},${project.units}³`);
   lines.push(`Wpl,v,${props.Wplv},${project.units}³`);
-  lines.push(`au (+),${props.auP},${project.units}`);
-  lines.push(`au (-),${props.auM},${project.units}`);
-  lines.push(`av (+),${props.avP},${project.units}`);
-  lines.push(`av (-),${props.avM},${project.units}`);
+  lines.push(`au+,${props.auP},${project.units}`);
+  lines.push(`au−,${props.auM},${project.units}`);
+  lines.push(`av+,${props.avP},${project.units}`);
+  lines.push(`av−,${props.avM},${project.units}`);
   lines.push(`yP,${props.yP},${project.units}`);
   lines.push(`zP,${props.zP},${project.units}`);
   lines.push(`uP,${props.uP},${project.units}`);
@@ -407,8 +407,8 @@ export function exportDXF(project: SectionProject, props: SectionProperties): st
   );
 
   // Add axis labels
-  dxf += generateDXFText('X', props.centroidX + axisLen + textHeight, props.centroidY, textHeight, 'TEXT');
-  dxf += generateDXFText('Y', props.centroidX, props.centroidY + axisLen + textHeight, textHeight, 'TEXT');
+  dxf += generateDXFText('x', props.centroidX + axisLen + textHeight, props.centroidY, textHeight, 'TEXT');
+  dxf += generateDXFText('y', props.centroidX, props.centroidY + axisLen + textHeight, textHeight, 'TEXT');
 
   // Add section name
   dxf += generateDXFText(
@@ -815,15 +815,15 @@ export async function exportExcel(project: SectionProject, props: SectionPropert
     addProp('iu', 'Radius of gyration about U axis', { formula: `IFERROR(SQRT(((${TF}+${TG})/2+SQRT(((${TF}-${TG})/2)^2+${TH}^2))/${TE}),0)`, result: props.iu }, unit, '√(Iu/A)', '0.000');
     addProp('iv', 'Radius of gyration about V axis', { formula: `IFERROR(SQRT(((${TF}+${TG})/2-SQRT(((${TF}-${TG})/2)^2+${TH}^2))/${TE}),0)`, result: props.iv }, unit, '√(Iv/A)', '0.000');
     addProp('Wu+', 'Elastic modulus about U (+ve extreme)', { formula: `IFERROR(((${TF}+${TG})/2+SQRT(((${TF}-${TG})/2)^2+${TH}^2))/${VMAX},0)`, result: props.WuP }, `${unit}³`, 'Iu / v max', '0.000E+00');
-    addProp('Wu-', 'Elastic modulus about U (−ve extreme)', { formula: `IFERROR(((${TF}+${TG})/2+SQRT(((${TF}-${TG})/2)^2+${TH}^2))/ABS(${VMIN}),0)`, result: props.WuM }, `${unit}³`, 'Iu / |v min|', '0.000E+00');
+    addProp('Wu−', 'Elastic modulus about U (−ve extreme)', { formula: `IFERROR(((${TF}+${TG})/2+SQRT(((${TF}-${TG})/2)^2+${TH}^2))/ABS(${VMIN}),0)`, result: props.WuM }, `${unit}³`, 'Iu / |v min|', '0.000E+00');
     addProp('Wv+', 'Elastic modulus about V (+ve extreme)', { formula: `IFERROR(((${TF}+${TG})/2-SQRT(((${TF}-${TG})/2)^2+${TH}^2))/${UMAX},0)`, result: props.WvP }, `${unit}³`, 'Iv / u max', '0.000E+00');
-    addProp('Wv-', 'Elastic modulus about V (−ve extreme)', { formula: `IFERROR(((${TF}+${TG})/2-SQRT(((${TF}-${TG})/2)^2+${TH}^2))/ABS(${UMIN}),0)`, result: props.WvM }, `${unit}³`, 'Iv / |u min|', '0.000E+00');
+    addProp('Wv−', 'Elastic modulus about V (−ve extreme)', { formula: `IFERROR(((${TF}+${TG})/2-SQRT(((${TF}-${TG})/2)^2+${TH}^2))/ABS(${UMIN}),0)`, result: props.WvM }, `${unit}³`, 'Iv / |u min|', '0.000E+00');
     addProp('Wpl,u', 'Plastic modulus about U axis', props.Wplu, `${unit}³`, 'Numeric solve in Section Designer — not formula-linked (see Notes)', '0.000E+00');
     addProp('Wpl,v', 'Plastic modulus about V axis', props.Wplv, `${unit}³`, 'Numeric solve in Section Designer — not formula-linked (see Notes)', '0.000E+00');
     addProp('au+', 'Centroid to compression-zone edge, +U', { formula: UMAX, result: props.auP }, unit, 'u extreme (+)', '0.000');
-    addProp('au-', 'Centroid to compression-zone edge, −U', { formula: `ABS(${UMIN})`, result: props.auM }, unit, 'u extreme (−)', '0.000');
+    addProp('au−', 'Centroid to compression-zone edge, −U', { formula: `ABS(${UMIN})`, result: props.auM }, unit, 'u extreme (−)', '0.000');
     addProp('av+', 'Centroid to compression-zone edge, +V', { formula: VMAX, result: props.avP }, unit, 'v extreme (+)', '0.000');
-    addProp('av-', 'Centroid to compression-zone edge, −V', { formula: `ABS(${VMIN})`, result: props.avM }, unit, 'v extreme (−)', '0.000');
+    addProp('av−', 'Centroid to compression-zone edge, −V', { formula: `ABS(${VMIN})`, result: props.avM }, unit, 'v extreme (−)', '0.000');
     addProp('yP', 'Equal-area axis along Y', props.yP, unit, 'Numeric solve in Section Designer — not formula-linked (see Notes)', '0.000');
     addProp('zP', 'Equal-area axis along Z', props.zP, unit, 'Numeric solve in Section Designer — not formula-linked (see Notes)', '0.000');
     addProp('uP', 'Equal-area axis along U', props.uP, unit, 'Numeric solve in Section Designer — not formula-linked (see Notes)', '0.000');
@@ -847,7 +847,7 @@ export async function exportExcel(project: SectionProject, props: SectionPropert
       ['Zy (right)', props.Zy_right, `${unit}³`],
       ['Imax', props.Imax, `${unit}⁴`],
       ['Imin', props.Imin, `${unit}⁴`],
-      ['Principal Angle θ', props.principalAngle, '°'],
+      ['θ principal', props.principalAngle, '°'],
       ['y max', props.yMax, unit],
       ['y min', props.yMin, unit],
       ['x max', props.xMax, unit],
@@ -1585,9 +1585,9 @@ export async function exportDetailedPDF(
         doc.line(offsetX - axisLen * -su, offsetY - axisLen * cu, offsetX + axisLen * -su, offsetY + axisLen * cu);
         doc.setFontSize(6);
         doc.setTextColor(245, 158, 11);
-        doc.text('U', offsetX + axisLen * cu + 2, offsetY - axisLen * su);
+        doc.text('u', offsetX + axisLen * cu + 2, offsetY - axisLen * su);
         doc.setTextColor(249, 115, 22);
-        doc.text('V', offsetX - axisLen * su - 2, offsetY - axisLen * cu + 2);
+        doc.text('v', offsetX - axisLen * su - 2, offsetY - axisLen * cu + 2);
       }
 
       // Draw axes
@@ -1598,8 +1598,8 @@ export async function exportDetailedPDF(
       doc.line(offsetX, offsetY, offsetX, offsetY - axisLen);
       doc.setFontSize(6);
       doc.setTextColor(100, 100, 100);
-      doc.text('X', offsetX + axisLen + 2, offsetY);
-      doc.text('Y', offsetX - 3, offsetY - axisLen - 1);
+      doc.text('x', offsetX + axisLen + 2, offsetY);
+      doc.text('y', offsetX - 3, offsetY - axisLen - 1);
 
       // Add overall dimensions
       doc.setFontSize(7);
@@ -1709,15 +1709,15 @@ export async function exportDetailedPDF(
         ['iu', 'Radius of gyration about U axis', fmt(props.iu), unit],
         ['iv', 'Radius of gyration about V axis', fmt(props.iv), unit],
         ['Wu+', 'Elastic modulus about U (+ve extreme)', fmtSci(props.WuP), `${unit}³`],
-        ['Wu-', 'Elastic modulus about U (−ve extreme)', fmtSci(props.WuM), `${unit}³`],
+        ['Wu−', 'Elastic modulus about U (−ve extreme)', fmtSci(props.WuM), `${unit}³`],
         ['Wv+', 'Elastic modulus about V (+ve extreme)', fmtSci(props.WvP), `${unit}³`],
-        ['Wv-', 'Elastic modulus about V (−ve extreme)', fmtSci(props.WvM), `${unit}³`],
+        ['Wv−', 'Elastic modulus about V (−ve extreme)', fmtSci(props.WvM), `${unit}³`],
         ['Wpl,u', 'Plastic modulus about U axis', fmtSci(props.Wplu), `${unit}³`],
         ['Wpl,v', 'Plastic modulus about V axis', fmtSci(props.Wplv), `${unit}³`],
         ['au+', 'Centroid to compression-zone edge, +U', fmt(props.auP), unit],
-        ['au-', 'Centroid to compression-zone edge, −U', fmt(props.auM), unit],
+        ['au−', 'Centroid to compression-zone edge, −U', fmt(props.auM), unit],
         ['av+', 'Centroid to compression-zone edge, +V', fmt(props.avP), unit],
-        ['av-', 'Centroid to compression-zone edge, −V', fmt(props.avM), unit],
+        ['av−', 'Centroid to compression-zone edge, −V', fmt(props.avM), unit],
         ['yP', 'Equal-area axis along Y', fmt(props.yP), unit],
         ['zP', 'Equal-area axis along Z', fmt(props.zP), unit],
         ['uP', 'Equal-area axis along U', fmt(props.uP), unit],
@@ -1749,19 +1749,19 @@ export async function exportDetailedPDF(
       body: [
         ['Centroid X̄', fmt(props.centroidX), unit],
         ['Centroid Ȳ', fmt(props.centroidY), unit],
-        ['Moment of Inertia Ix', fmtSci(props.Ix), `${unit}⁴`],
-        ['Moment of Inertia Iy', fmtSci(props.Iy), `${unit}⁴`],
-        ['Product of Inertia Ixy', fmtSci(props.Ixy), `${unit}⁴`],
-        ['Radius of Gyration rx', fmt(props.rx), unit],
-        ['Radius of Gyration ry', fmt(props.ry), unit],
-        ['Section Modulus Zx (top)', fmtSci(props.Zx_top), `${unit}³`],
-        ['Section Modulus Zx (bottom)', fmtSci(props.Zx_bottom), `${unit}³`],
-        ['Section Modulus Zy (left)', fmtSci(props.Zy_left), `${unit}³`],
-        ['Section Modulus Zy (right)', fmtSci(props.Zy_right), `${unit}³`],
-        ['Extreme Fiber y max', fmt(props.yMax), unit],
-        ['Extreme Fiber y min', fmt(props.yMin), unit],
-        ['Extreme Fiber x max', fmt(props.xMax), unit],
-        ['Extreme Fiber x min', fmt(props.xMin), unit],
+        ['Ix', fmtSci(props.Ix), `${unit}⁴`],
+        ['Iy', fmtSci(props.Iy), `${unit}⁴`],
+        ['Ixy', fmtSci(props.Ixy), `${unit}⁴`],
+        ['rx', fmt(props.rx), unit],
+        ['ry', fmt(props.ry), unit],
+        ['Zx (top)', fmtSci(props.Zx_top), `${unit}³`],
+        ['Zx (bottom)', fmtSci(props.Zx_bottom), `${unit}³`],
+        ['Zy (left)', fmtSci(props.Zy_left), `${unit}³`],
+        ['Zy (right)', fmtSci(props.Zy_right), `${unit}³`],
+        ['y max', fmt(props.yMax), unit],
+        ['y min', fmt(props.yMin), unit],
+        ['x max', fmt(props.xMax), unit],
+        ['x min', fmt(props.xMin), unit],
       ],
       styles: { fontSize: 8, cellPadding: 2 },
       headStyles: { fillColor: [59, 130, 246], textColor: [255, 255, 255] },
